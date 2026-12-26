@@ -3,6 +3,6 @@
 artifacts/
 publish/
 TestResults/
+.vs/
 *.user
 *.suo
-.vs/
