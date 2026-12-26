@@ -1,9 +1,0 @@
-<Project Sdk="Microsoft.NET.Sdk">
-  <PropertyGroup>
-    <RootNamespace>AegisIP.Ipc</RootNamespace>
-    <AssemblyName>AegisIP.Ipc</AssemblyName>
-  </PropertyGroup>
-  <ItemGroup>
-    <ProjectReference Include="..\AegisIP.Core\AegisIP.Core.csproj" />
-  </ItemGroup>
-</Project>
