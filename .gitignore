@@ -6,3 +6,5 @@ TestResults/
 .vs/
 *.user
 *.suo
+installer/build/
+installer/dist/

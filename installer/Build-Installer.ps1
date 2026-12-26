@@ -11,10 +11,15 @@ $solution = Join-Path $repositoryRoot 'AegisIP.sln'
 $innoCompiler = Get-Command 'ISCC.exe' -ErrorAction SilentlyContinue
 
 if ($null -eq $innoCompiler) {
-    $candidate = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'
-    if (Test-Path -LiteralPath $candidate -PathType Leaf) {
-        $innoCompilerPath = $candidate
-    } else {
+    $candidates = @(
+        (Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'),
+        (Join-Path $env:ProgramFiles 'Inno Setup 6\ISCC.exe'),
+        (Join-Path $env:LOCALAPPDATA 'Programs\Inno Setup 6\ISCC.exe')
+    )
+    $innoCompilerPath = $candidates |
+        Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } |
+        Select-Object -First 1
+    if ($null -eq $innoCompilerPath) {
         throw 'Inno Setup 6 compiler (ISCC.exe) is required to create Setup.exe. Install Inno Setup 6, then rerun this script.'
     }
 } else {

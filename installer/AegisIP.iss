@@ -11,6 +11,11 @@
 #endif
 
 #define PayloadRoot BuildRoot + "\\" + "win-" + AppArch
+#if AppArch == "x64"
+  #define AllowedArchitectures "x64compatible"
+#else
+  #define AllowedArchitectures "x86"
+#endif
 
 [Setup]
 AppId={{B62D89C6-A1F2-48E8-9BD4-4F2026BB9DA1}
@@ -28,9 +33,9 @@ WizardStyle=modern
 PrivilegesRequired=admin
 CloseApplications=yes
 RestartApplications=no
-ArchitecturesAllowed={#AppArch}
+ArchitecturesAllowed={#AllowedArchitectures}
 #if AppArch == "x64"
-ArchitecturesInstallIn64BitMode=x64
+ArchitecturesInstallIn64BitMode=x64compatible
 #endif
 Uninstallable=yes
 VersionInfoVersion={#AppVersion}
