@@ -1,0 +1,8 @@
+﻿[Bb]in/
+[Oo]bj/
+artifacts/
+publish/
+TestResults/
+*.user
+*.suo
+.vs/
