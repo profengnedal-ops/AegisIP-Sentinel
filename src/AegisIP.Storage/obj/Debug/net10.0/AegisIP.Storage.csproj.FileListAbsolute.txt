@@ -1,0 +1,15 @@
+D:\تصميم برنامج IP\AegisIP\src\AegisIP.Storage\bin\Debug\net10.0\AegisIP.Storage.deps.json
+D:\تصميم برنامج IP\AegisIP\src\AegisIP.Storage\bin\Debug\net10.0\AegisIP.Storage.dll
+D:\تصميم برنامج IP\AegisIP\src\AegisIP.Storage\bin\Debug\net10.0\AegisIP.Storage.pdb
+D:\تصميم برنامج IP\AegisIP\src\AegisIP.Storage\bin\Debug\net10.0\AegisIP.Core.dll
+D:\تصميم برنامج IP\AegisIP\src\AegisIP.Storage\bin\Debug\net10.0\AegisIP.Core.pdb
+D:\تصميم برنامج IP\AegisIP\src\AegisIP.Storage\obj\Debug\net10.0\AegisIP.Storage.csproj.AssemblyReference.cache
+D:\تصميم برنامج IP\AegisIP\src\AegisIP.Storage\obj\Debug\net10.0\AegisIP.Storage.GeneratedMSBuildEditorConfig.editorconfig
+D:\تصميم برنامج IP\AegisIP\src\AegisIP.Storage\obj\Debug\net10.0\AegisIP.Storage.AssemblyInfoInputs.cache
+D:\تصميم برنامج IP\AegisIP\src\AegisIP.Storage\obj\Debug\net10.0\AegisIP.Storage.AssemblyInfo.cs
+D:\تصميم برنامج IP\AegisIP\src\AegisIP.Storage\obj\Debug\net10.0\AegisIP.Storage.csproj.CoreCompileInputs.cache
+D:\تصميم برنامج IP\AegisIP\src\AegisIP.Storage\obj\Debug\net10.0\AegisIP..672E446A.Up2Date
+D:\تصميم برنامج IP\AegisIP\src\AegisIP.Storage\obj\Debug\net10.0\AegisIP.Storage.dll
+D:\تصميم برنامج IP\AegisIP\src\AegisIP.Storage\obj\Debug\net10.0\refint\AegisIP.Storage.dll
+D:\تصميم برنامج IP\AegisIP\src\AegisIP.Storage\obj\Debug\net10.0\AegisIP.Storage.pdb
+D:\تصميم برنامج IP\AegisIP\src\AegisIP.Storage\obj\Debug\net10.0\ref\AegisIP.Storage.dll

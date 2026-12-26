@@ -1,0 +1,256 @@
+<Window x:Class="AegisIP.App.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="AegisIP Sentinel | Windows Adaptive Command Center (x64/x86)"
+        Height="860" Width="1380" MinHeight="720" MinWidth="1100"
+        Background="#070C17" Foreground="#E2E8F0" WindowStartupLocation="CenterScreen">
+    <Window.Resources>
+        <Style x:Key="CardBorder" TargetType="Border">
+            <Setter Property="Background" Value="#0E1729"/>
+            <Setter Property="BorderBrush" Value="#1E293B"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="CornerRadius" Value="10"/>
+            <Setter Property="Padding" Value="14"/>
+        </Style>
+        <Style x:Key="NavBtn" TargetType="Button">
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="Foreground" Value="#94A3B8"/>
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="Padding" Value="12,10"/>
+            <Setter Property="HorizontalContentAlignment" Value="Left"/>
+            <Setter Property="FontSize" Value="13"/>
+            <Setter Property="Cursor" Value="Hand"/>
+        </Style>
+    </Window.Resources>
+
+    <Grid>
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="240"/>
+            <ColumnDefinition Width="*"/>
+        </Grid.ColumnDefinitions>
+
+        <!-- Left Sidebar -->
+        <Border Grid.Column="0" Background="#0A1120" BorderBrush="#1E293B" BorderThickness="0,0,1,0" Padding="14">
+            <DockPanel LastChildFill="True">
+                <StackPanel DockPanel.Dock="Top" Margin="0,4,0,20">
+                    <TextBlock Text="🛡️ AegisIP Sentinel" FontSize="19" FontWeight="Bold" Foreground="#38BDF8"/>
+                    <TextBlock Text="Windows Host Defense (x64 / x86)" FontSize="11" Foreground="#64748B" Margin="0,3,0,0"/>
+                    <TextBlock x:Name="TxtSessionUser" FontSize="11" Foreground="#94A3B8" Margin="0,8,0,0"/>
+                    <Separator Background="#1E293B" Margin="0,14,0,8"/>
+                    <Button Content="📊  Command Dashboard" Style="{StaticResource NavBtn}" Foreground="#E2E8F0" Background="#162238" Click="NavDashboard_Click"/>
+                    <Button Content="🔍  Live Socket Inspector" Style="{StaticResource NavBtn}" Click="NavSockets_Click"/>
+                    <Button Content="🧪  Replay &amp; Calibration" Style="{StaticResource NavBtn}" Click="NavReplay_Click"/>
+                    <Button Content="📜  HMAC Audit Ledger" Style="{StaticResource NavBtn}" Click="NavAudit_Click"/>
+                    <Button x:Name="BtnManageUsers" Content="👥  Users &amp; Permissions" Style="{StaticResource NavBtn}" Click="BtnManageUsers_Click" Visibility="Collapsed"/>
+                </StackPanel>
+
+                <StackPanel DockPanel.Dock="Bottom" VerticalAlignment="Bottom">
+                    <CheckBox x:Name="ChkDryRun" Content="Dry-Run (وضع الظل)" IsChecked="True" Foreground="#FDE68A" Margin="0,0,0,10" Checked="ChkDryRun_Changed" Unchecked="ChkDryRun_Changed"/>
+                    <Button x:Name="BtnRefresh" Content="🔄 تحديث الرصد الحي" Click="BtnRefresh_Click" Padding="10,8" Background="#0284C7" Foreground="White" BorderThickness="0" FontWeight="SemiBold"/>
+                    <Button x:Name="BtnLogout" Content="تسجيل الخروج" Click="BtnLogout_Click" Padding="8" Margin="0,8,0,0" Background="#334155" Foreground="White" BorderThickness="0" Visibility="Collapsed"/>
+                </StackPanel>
+            </DockPanel>
+        </Border>
+
+        <!-- Right Main Area -->
+        <Grid Grid.Column="1" Margin="16">
+            <!-- Screen 1: First-Run / Admin Auth Gate -->
+            <Border x:Name="AuthGatePanel" Style="{StaticResource CardBorder}" HorizontalAlignment="Center" VerticalAlignment="Center" Width="440" Padding="24">
+                <StackPanel>
+                    <TextBlock x:Name="TxtAuthTitle" Text="🔐 بوابة المشرف المحلي" FontSize="18" FontWeight="Bold" Margin="0,0,0,8"/>
+                    <TextBlock x:Name="TxtAuthSubtitle" Text="أدخل بيانات الحساب المحلي للدخول إلى مركز القيادة." Foreground="#94A3B8" TextWrapping="Wrap" Margin="0,0,0,14"/>
+                    <TextBlock Text="اسم المستخدم" Foreground="#94A3B8" Margin="0,0,0,4"/>
+                    <TextBox x:Name="TxtUser" Padding="8" Background="#030712" Foreground="White" BorderBrush="#334155" Margin="0,0,0,10"/>
+                    <TextBlock Text="كلمة المرور (8 أحرف على الأقل)" Foreground="#94A3B8" Margin="0,0,0,4"/>
+                    <PasswordBox x:Name="TxtPass" Padding="8" Background="#030712" Foreground="White" BorderBrush="#334155" Margin="0,0,0,14"/>
+                    <Button x:Name="BtnAuth" Content="دخول / تهيئة" Click="BtnAuth_Click" Padding="10,9" Background="#0284C7" Foreground="White" BorderThickness="0" FontWeight="SemiBold"/>
+                    <TextBlock x:Name="TxtAuthError" Foreground="#FCA5A5" Margin="0,10,0,0" TextWrapping="Wrap"/>
+                </StackPanel>
+            </Border>
+
+            <Border x:Name="AccessDeniedPanel" Style="{StaticResource CardBorder}"
+                    HorizontalAlignment="Center" VerticalAlignment="Center" Width="440"
+                    Padding="24" Visibility="Collapsed">
+                <StackPanel>
+                    <TextBlock Text="لا توجد صلاحية لعرض لوحة المراقبة" FontSize="18" FontWeight="Bold"
+                               Foreground="#FCA5A5" Margin="0,0,0,8"/>
+                    <TextBlock Text="اطلب من المشرف منح حسابك صلاحية عرض لوحة المراقبة."
+                               Foreground="#CBD5E1" TextWrapping="Wrap"/>
+                </StackPanel>
+            </Border>
+
+            <!-- Screen 2: Full Command Center -->
+            <Grid x:Name="DashboardPanel" Visibility="Collapsed">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="235"/>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="*"/>
+                </Grid.RowDefinitions>
+
+                <!-- Top Telemetry Bar (4 KPI Cards) -->
+                <Grid Grid.Row="0" Margin="0,0,0,12">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="*"/>
+                    </Grid.ColumnDefinitions>
+
+                    <Border Grid.Column="0" Style="{StaticResource CardBorder}" Margin="0,0,8,0">
+                        <StackPanel>
+                            <TextBlock Text="SYSTEM INTEGRITY" FontSize="11" Foreground="#64748B" FontWeight="Bold"/>
+                            <TextBlock x:Name="TxtIntegrity" Text="Service integrity not checked" FontSize="15" FontWeight="Bold" Foreground="#4ADE80" Margin="0,4,0,2"/>
+                            <TextBlock Text="Service-owned DPAPI/HMAC audit ledger" FontSize="11" Foreground="#94A3B8"/>
+                        </StackPanel>
+                    </Border>
+
+                    <Border Grid.Column="1" Style="{StaticResource CardBorder}" Margin="4,0,4,0">
+                        <StackPanel>
+                            <TextBlock Text="POLICY &amp; THRESHOLDS" FontSize="11" Foreground="#64748B" FontWeight="Bold"/>
+                            <TextBlock x:Name="TxtPolicyKpi" Text="Alert 0.40 | Block 0.70" FontSize="15" FontWeight="Bold" Foreground="#38BDF8" Margin="0,4,0,2"/>
+                            <TextBlock Text="Deterministic Noisy-OR Engine" FontSize="11" Foreground="#94A3B8"/>
+                        </StackPanel>
+                    </Border>
+
+                    <Border Grid.Column="2" Style="{StaticResource CardBorder}" Margin="4,0,4,0">
+                        <StackPanel>
+                            <TextBlock Text="SERVICE ALERTS" FontSize="11" Foreground="#64748B" FontWeight="Bold"/>
+                            <TextBlock x:Name="TxtDecisionRatio" Text="NO RECORDED ALERTS" FontSize="14" FontWeight="Bold" Foreground="#FBBF24" Margin="0,4,0,2"/>
+                            <TextBlock x:Name="TxtTotalEvents" Text="0 Service Events" FontSize="11" Foreground="#94A3B8"/>
+                        </StackPanel>
+                    </Border>
+
+                    <Border Grid.Column="3" Style="{StaticResource CardBorder}" Margin="8,0,0,0">
+                        <StackPanel>
+                            <TextBlock Text="ACTIVE ENFORCEMENT" FontSize="11" Foreground="#64748B" FontWeight="Bold"/>
+                            <TextBlock x:Name="TxtModeKpi" Text="DRY-RUN (Shadow Mode)" FontSize="15" FontWeight="Bold" Foreground="#FDE68A" Margin="0,4,0,2"/>
+                            <TextBlock x:Name="TxtTrackedCount" Text="0 Active Remote Sockets" FontSize="11" Foreground="#94A3B8"/>
+                        </StackPanel>
+                    </Border>
+                </Grid>
+
+                <!-- Middle Row: 3 Visual Panels -->
+                <Grid Grid.Row="1" Margin="0,0,0,12">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="1.1*"/>
+                        <ColumnDefinition Width="1.0*"/>
+                        <ColumnDefinition Width="1.1*"/>
+                    </Grid.ColumnDefinitions>
+
+                    <!-- Panel 1: Live Local Host Topology -->
+                    <Border Grid.Column="0" Style="{StaticResource CardBorder}" Margin="0,0,8,0">
+                        <DockPanel>
+                            <TextBlock DockPanel.Dock="Top" Text="Live Host Network Topology (Local Sensors)" FontWeight="SemiBold" Foreground="#E2E8F0" Margin="0,0,0,8"/>
+                            <Canvas x:Name="TopologyCanvas" Background="#070C17" ClipToBounds="True"/>
+                        </DockPanel>
+                    </Border>
+
+                    <!-- Panel 2: Risk Decision Dial -->
+                    <Border Grid.Column="1" Style="{StaticResource CardBorder}" Margin="4,0,4,0">
+                        <Grid>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="*"/>
+                                <RowDefinition Height="Auto"/>
+                            </Grid.RowDefinitions>
+                            <TextBlock Grid.Row="0" Text="Risk Decision Dial (Noisy-OR Aggregator)" FontWeight="SemiBold" HorizontalAlignment="Center"/>
+                            <Grid Grid.Row="1" Width="136" Height="136" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                <Ellipse Stroke="#1E293B" StrokeThickness="12"/>
+                                <Ellipse x:Name="DialRing" Stroke="#38BDF8" StrokeThickness="12" StrokeDashArray="24 4"/>
+                                <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center">
+                                    <TextBlock x:Name="TxtDialScore" Text="0.00" FontSize="28" FontWeight="Bold" HorizontalAlignment="Center" Foreground="#F8FAFC"/>
+                                    <TextBlock x:Name="TxtDialAction" Text="MONITOR" FontSize="11" FontWeight="Bold" HorizontalAlignment="Center" Foreground="#4ADE80"/>
+                                </StackPanel>
+                            </Grid>
+                            <TextBlock x:Name="TxtDialContext" Grid.Row="2" Text="Select a connection or refresh" FontSize="11" Foreground="#94A3B8" HorizontalAlignment="Center"/>
+                        </Grid>
+                    </Border>
+
+                    <!-- Panel 3: Signal Breakdown -->
+                    <Border Grid.Column="2" Style="{StaticResource CardBorder}" Margin="8,0,0,0">
+                        <StackPanel>
+                            <TextBlock Text="Signal Breakdown (Evaluated Weights)" FontWeight="SemiBold" Margin="0,0,0,10"/>
+                            <TextBlock x:Name="TxtSig1Label" Text="PortSensitivity: 0.00" FontSize="12" Foreground="#CBD5E1"/>
+                            <ProgressBar x:Name="BarSig1" Height="8" Maximum="1" Value="0" Foreground="#EF4444" Background="#1E293B" Margin="0,3,0,8"/>
+
+                            <TextBlock x:Name="TxtSig2Label" Text="ConnectionFrequency: 0.00" FontSize="12" Foreground="#CBD5E1"/>
+                            <ProgressBar x:Name="BarSig2" Height="8" Maximum="1" Value="0" Foreground="#F59E0B" Background="#1E293B" Margin="0,3,0,8"/>
+
+                            <TextBlock x:Name="TxtSig3Label" Text="EwmaAnomaly: 0.00" FontSize="12" Foreground="#CBD5E1"/>
+                            <ProgressBar x:Name="BarSig3" Height="8" Maximum="1" Value="0" Foreground="#38BDF8" Background="#1E293B" Margin="0,3,0,10"/>
+
+                            <TextBlock x:Name="TxtAggSummary" Text="Aggregated Risk: 0.00 — [MONITOR]" FontSize="12" FontWeight="Bold" Foreground="#4ADE80"/>
+                        </StackPanel>
+                    </Border>
+                </Grid>
+
+                <!-- Action Row: Calibration & Firewall Radar -->
+                <Grid Grid.Row="2" Margin="0,0,0,12">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="*"/>
+                    </Grid.ColumnDefinitions>
+
+                    <Border Grid.Column="0" Style="{StaticResource CardBorder}" Margin="0,0,8,0">
+                        <StackPanel>
+                            <TextBlock Text="Deterministic Evidence Calibration &amp; Replay" FontWeight="SemiBold" Margin="0,0,0,8"/>
+                            <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
+                                <TextBlock Text="Alert:" VerticalAlignment="Center" Margin="0,0,4,0" Foreground="#94A3B8"/>
+                                <TextBox x:Name="TxtAlertThresh" Text="0.40" Width="56" Padding="4" Background="#030712" Foreground="White" Margin="0,0,10,0"/>
+                                <TextBlock Text="Block:" VerticalAlignment="Center" Margin="0,0,4,0" Foreground="#94A3B8"/>
+                                <TextBox x:Name="TxtBlockThresh" Text="0.70" Width="56" Padding="4" Background="#030712" Foreground="White" Margin="0,0,10,0"/>
+                                <Button x:Name="BtnRunReplay" Content="✨ معايرة وتكييف (Run Replay)" Click="BtnRunReplay_Click" Padding="10,6" Background="#0E7490" Foreground="White" BorderThickness="0" Margin="0,0,6,0"/>
+                                <Button x:Name="BtnApplyPolicy" Content="✔ Approve &amp; Apply" Click="BtnApplyPolicy_Click" IsEnabled="False" Padding="10,6" Background="#16A34A" Foreground="White" BorderThickness="0"/>
+                            </StackPanel>
+                            <TextBlock x:Name="TxtReplaySummary" Text="اضغط Run Replay لمحاكاة التعديل على الأحداث التاريخية قبل تطبيقه." FontSize="12" Foreground="#94A3B8" TextWrapping="Wrap"/>
+                        </StackPanel>
+                    </Border>
+
+                    <Border Grid.Column="1" Style="{StaticResource CardBorder}" Margin="8,0,0,0">
+                        <StackPanel>
+                            <TextBlock Text="Service Firewall Control &amp; Rollback (TTL)" FontWeight="SemiBold" Margin="0,0,0,8"/>
+                            <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
+                                <Button x:Name="BtnLabelLegit" Content="✅ Label Legit" Click="BtnLabelLegit_Click" Padding="10,6" Background="#16A34A" Foreground="White" BorderThickness="0" Margin="0,0,6,0"/>
+                                <Button x:Name="BtnLabelAttack" Content="🚨 Label Attack" Click="BtnLabelAttack_Click" Padding="10,6" Background="#DC2626" Foreground="White" BorderThickness="0" Margin="0,0,6,0"/>
+                                <Button x:Name="BtnRollback" Content="↩️ Rollback Firewall Rule" Click="BtnRollback_Click" Padding="10,6" Background="#334155" Foreground="White" BorderThickness="0"/>
+                            </StackPanel>
+                            <TextBlock x:Name="TxtEnforcementStatus" Text="لا توجد قواعد حظر نشطة حالياً (Dry-Run)." FontSize="12" Foreground="#94A3B8" TextWrapping="Wrap"/>
+                        </StackPanel>
+                    </Border>
+                </Grid>
+
+                <!-- Bottom Row: Service Decisions & Audit Chain -->
+                <Border Grid.Row="3" Style="{StaticResource CardBorder}">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="240"/>
+                        </Grid.ColumnDefinitions>
+                        <DataGrid x:Name="GridConnections" Grid.Column="0" AutoGenerateColumns="False" IsReadOnly="True"
+                                  SelectionChanged="GridConnections_SelectionChanged"
+                                  Background="#070C17" Foreground="#E2E8F0" RowBackground="#0E1729" AlternatingRowBackground="#111C33" BorderThickness="0">
+                            <DataGrid.Columns>
+                                <DataGridTextColumn Header="Source IP" Binding="{Binding RemoteIp}" Width="135"/>
+                                <DataGridTextColumn Header="Prefix" Binding="{Binding Prefix}" Width="140"/>
+                                <DataGridTextColumn Header="Port" Binding="{Binding RemotePort}" Width="65"/>
+                                <DataGridTextColumn Header="Process (PID)" Binding="{Binding ProcessLabel}" Width="155"/>
+                                <DataGridTextColumn Header="CGNAT" Binding="{Binding IsCgnat}" Width="65"/>
+                                <DataGridTextColumn Header="Risk / 100" Binding="{Binding Probability}" Width="80"/>
+                                <DataGridTextColumn Header="Decision" Binding="{Binding Action}" Width="95"/>
+                                <DataGridTextColumn Header="Signal Evidence" Binding="{Binding Reason}" Width="*"/>
+                            </DataGrid.Columns>
+                        </DataGrid>
+
+                        <Border Grid.Column="1" Background="#070C17" BorderBrush="#1E293B" BorderThickness="1" CornerRadius="8" Padding="12" Margin="12,0,0,0">
+                            <StackPanel>
+                                <TextBlock Text="Service HMAC Audit Chain" FontWeight="Bold" Foreground="#38BDF8" Margin="0,0,0,6"/>
+                                <TextBlock x:Name="TxtAuditBox" Text="Service integrity not loaded" FontSize="12" Foreground="#CBD5E1" TextWrapping="Wrap"/>
+                            </StackPanel>
+                        </Border>
+                    </Grid>
+                </Border>
+            </Grid>
+        </Grid>
+    </Grid>
+</Window>

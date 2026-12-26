@@ -1,0 +1,6 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>AegisIP.Core</RootNamespace>
+    <AssemblyName>AegisIP.Core</AssemblyName>
+  </PropertyGroup>
+</Project>
