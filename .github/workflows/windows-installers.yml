@@ -29,21 +29,54 @@ jobs:
       - name: Set up .NET 10
         uses: actions/setup-dotnet@v4
         with:
-          dotnet-version: 10.0.x
+          dotnet-version: 10.0.404
           cache: true
           cache-dependency-path: "**/packages.lock.json"
 
-      - name: Install Inno Setup 6
+      - name: Install Inno Setup 6.7.3
         shell: pwsh
         run: |
-          choco install innosetup --yes --no-progress
-          if ($LASTEXITCODE -ne 0) {
-            throw "Inno Setup installation failed with exit code $LASTEXITCODE."
+          $installer = Join-Path $env:RUNNER_TEMP 'innosetup-6.7.3.exe'
+          Invoke-WebRequest `
+            -Uri 'https://github.com/jrsoftware/issrc/releases/download/is-6_7_3/innosetup-6.7.3.exe' `
+            -OutFile $installer
+
+          $expectedHash = '9c73c3bae7ed48d44112a0f48e66742c00090bdb5bef71d9d3c056c66e97b732'
+          $actualHash = (Get-FileHash -LiteralPath $installer -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($actualHash -ne $expectedHash) {
+            throw "Inno Setup installer SHA-256 mismatch: $actualHash."
+          }
+
+          $install = Start-Process -FilePath $installer `
+            -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP-' `
+            -Wait -PassThru
+          if ($install.ExitCode -ne 0) {
+            throw "Inno Setup installation failed with exit code $($install.ExitCode)."
           }
 
           $compiler = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'
           if (-not (Test-Path -LiteralPath $compiler -PathType Leaf)) {
             throw "Inno Setup compiler was not found at '$compiler'."
+          }
+          $uninstallKeys = @(
+            'HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\Inno Setup 6_is1',
+            'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Inno Setup 6_is1',
+            'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Inno Setup 6_is1'
+          )
+          $compilerDirectory = Split-Path -Parent $compiler
+          $compilerVersion = $null
+          foreach ($key in $uninstallKeys) {
+            if (Test-Path -LiteralPath $key) {
+              $registration = Get-ItemProperty -LiteralPath $key
+              $registeredDirectory = [string]$registration.InstallLocation
+              if ($registeredDirectory.TrimEnd('\') -eq $compilerDirectory) {
+                $compilerVersion = $registration.DisplayVersion
+                break
+              }
+            }
+          }
+          if ($compilerVersion -notmatch '^6\.7\.3(?:\.|$)') {
+            throw "Inno Setup 6.7.3 is required; found '$compilerVersion' for '$compiler'."
           }
 
       - name: Build installers and run tests
