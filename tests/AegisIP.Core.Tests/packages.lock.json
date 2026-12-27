@@ -146,6 +146,12 @@
       "aegisip.core": {
         "type": "Project"
       },
+      "aegisip.ipc": {
+        "type": "Project",
+        "dependencies": {
+          "AegisIP.Core": "[1.0.0, )"
+        }
+      },
       "aegisip.storage": {
         "type": "Project",
         "dependencies": {

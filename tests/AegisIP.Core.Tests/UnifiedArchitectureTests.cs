@@ -3,6 +3,7 @@ using System.Security.Cryptography;
 using AegisIP.Core.Models;
 using AegisIP.Core.Platform;
 using AegisIP.Core.Scoring;
+using AegisIP.Core.Time;
 using AegisIP.Storage;
 
 namespace AegisIP.Core.Tests;
@@ -71,6 +72,52 @@ public sealed class UnifiedArchitectureTests
         Assert.NotEqual(
             PolicyRulesetIntegrity.ExpectedHash,
             PolicyRulesetIntegrity.ComputeHash(defaults with { HardRulePortScanThreshold = 21 }));
+    }
+
+    [Fact]
+    public void MonotonicDeadline_ExpiresOnlyAfterElapsedMonotonicDuration()
+    {
+        var clock = new FakeClock();
+        MonotonicDeadline deadline = MonotonicDeadline.Start(clock, TimeSpan.FromMinutes(5));
+
+        clock.Advance(TimeSpan.FromMinutes(4).Add(TimeSpan.FromSeconds(59)));
+        Assert.False(deadline.IsExpired(clock));
+        clock.Advance(TimeSpan.FromSeconds(1));
+        Assert.True(deadline.IsExpired(clock));
+    }
+
+    [Fact]
+    public void MonotonicDeadline_RestoreUsesRemainingPersistedWallClockTtlOnce()
+    {
+        var clock = new FakeClock { Now = TimeSpan.FromHours(2) };
+        DateTimeOffset createdAtUtc = DateTimeOffset.Parse("2026-12-26T23:50:00Z");
+        DateTimeOffset nowUtc = DateTimeOffset.Parse("2026-12-27T00:00:00Z");
+        MonotonicDeadline deadline = MonotonicDeadline.Restore(
+            clock,
+            nowUtc,
+            createdAtUtc,
+            nowUtc.AddMinutes(10));
+
+        clock.Advance(TimeSpan.FromMinutes(9));
+        Assert.False(deadline.IsExpired(clock));
+        clock.Advance(TimeSpan.FromMinutes(1));
+        Assert.True(deadline.IsExpired(clock));
+    }
+
+    [Fact]
+    public void MonotonicDeadline_RestoreCapsRemainingTimeToOriginalTtlAfterClockRollback()
+    {
+        var clock = new FakeClock();
+        DateTimeOffset createdAtUtc = DateTimeOffset.Parse("2026-12-27T00:00:00Z");
+        DateTimeOffset nowUtc = createdAtUtc.AddDays(-1);
+        MonotonicDeadline deadline = MonotonicDeadline.Restore(
+            clock,
+            nowUtc,
+            createdAtUtc,
+            createdAtUtc.AddMinutes(10));
+
+        clock.Advance(TimeSpan.FromMinutes(10));
+        Assert.True(deadline.IsExpired(clock));
     }
 
     [Fact]
@@ -236,6 +283,80 @@ public sealed class UnifiedArchitectureTests
             {
                 string f = dbFile + ext;
                 if (File.Exists(f)) File.Delete(f);
+            }
+        }
+    }
+
+    [Fact]
+    public void AtomicLedgerStore_UsesWalAndCheckpointsCommittedData()
+    {
+        string dbFile = Path.Combine(Path.GetTempPath(), $"aegis_wal_{Guid.NewGuid():N}.sqlite");
+        byte[] key = RandomNumberGenerator.GetBytes(32);
+        try
+        {
+            using (var store = new AtomicLedgerStore(dbFile, key))
+            {
+                store.CreateAdminAccount("admin", "StrongPass!2026");
+                store.RecordEventAndAudit(
+                    "203.0.113.10", "test-process", 443, new[] { 0.2 }, 0.2,
+                    DecisionAction.Monitor, "WAL checkpoint test");
+                store.CheckpointWal();
+                Assert.True(store.VerifyChain());
+            }
+
+            using (var connection = new Microsoft.Data.Sqlite.SqliteConnection(
+                       new Microsoft.Data.Sqlite.SqliteConnectionStringBuilder
+                       {
+                           DataSource = dbFile,
+                           Mode = Microsoft.Data.Sqlite.SqliteOpenMode.ReadOnly,
+                           Pooling = false
+                       }.ToString()))
+            {
+                connection.Open();
+                using var command = connection.CreateCommand();
+                command.CommandText = "PRAGMA journal_mode;";
+                Assert.Equal("wal", command.ExecuteScalar()?.ToString());
+                command.CommandText = "PRAGMA quick_check;";
+                Assert.Equal("ok", command.ExecuteScalar()?.ToString());
+            }
+
+            using var reopened = new AtomicLedgerStore(dbFile, key);
+            Assert.Single(reopened.GetHistoricalEvents());
+            Assert.True(reopened.VerifyChain());
+        }
+        finally
+        {
+            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+            foreach (var suffix in new[] { "", "-wal", "-shm", ".dpapi.key" })
+            {
+                string file = dbFile + suffix;
+                if (File.Exists(file)) File.Delete(file);
+            }
+        }
+    }
+
+    [Fact]
+    public void AtomicLedgerStore_RefusesToCreateReplacementKeyForExistingDatabase()
+    {
+        if (!OperatingSystem.IsWindows())
+            return;
+
+        string dbFile = Path.Combine(Path.GetTempPath(), $"aegis_missing_key_{Guid.NewGuid():N}.sqlite");
+        try
+        {
+            using (var store = new AtomicLedgerStore(dbFile, RandomNumberGenerator.GetBytes(32)))
+                store.CreateAdminAccount("admin", "StrongPass!2026");
+
+            Assert.Throws<CryptographicException>(() => new AtomicLedgerStore(dbFile));
+            Assert.False(File.Exists(dbFile + ".dpapi.key"));
+        }
+        finally
+        {
+            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+            foreach (var suffix in new[] { "", "-wal", "-shm", ".dpapi.key" })
+            {
+                string file = dbFile + suffix;
+                if (File.Exists(file)) File.Delete(file);
             }
         }
     }

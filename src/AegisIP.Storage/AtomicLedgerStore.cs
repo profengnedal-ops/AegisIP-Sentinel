@@ -30,11 +30,13 @@ public enum FirewallBlockRegistrationResult
 /// Atomic SQLite WAL ledger with BEGIN IMMEDIATE transactions,
 /// DPAPI-protected HMAC-SHA256 audit chain, HeadMac anchor, and First-Run admin auth.
 /// </summary>
+// [Draft / Needs Local Verification] DPAPI and ACL behavior still require restricted-account VM testing.
 public sealed class AtomicLedgerStore : IDisposable
 {
     private readonly SqliteConnection _conn;
     private readonly byte[] _hmacKey;
     private readonly object _writeLock = new();
+    private bool _disposed;
 
     public AtomicLedgerStore(string dbPath, byte[]? explicitHmacKey = null)
     {
@@ -47,13 +49,37 @@ public sealed class AtomicLedgerStore : IDisposable
         _hmacKey = explicitHmacKey is null
             ? LoadOrCreateDpapiKey(dbPath)
             : (byte[])explicitHmacKey.Clone();
-        _conn = new SqliteConnection($"Data Source={dbPath};Mode=ReadWriteCreate;");
+        var connectionString = new SqliteConnectionStringBuilder
+        {
+            DataSource = dbPath,
+            Mode = SqliteOpenMode.ReadWriteCreate,
+            Pooling = false,
+            DefaultTimeout = 10
+        };
+        _conn = new SqliteConnection(connectionString.ToString());
         try
         {
             _conn.Open();
 
+            using (var journalMode = _conn.CreateCommand())
+            {
+                journalMode.CommandText = "PRAGMA journal_mode=WAL;";
+                string? mode = journalMode.ExecuteScalar()?.ToString();
+                if (dbPath != ":memory:" &&
+                    !string.Equals(mode, "wal", StringComparison.OrdinalIgnoreCase))
+                {
+                    throw new InvalidOperationException(
+                        $"SQLite WAL mode could not be enabled; returned journal mode '{mode}'.");
+                }
+            }
+
             using var pragma = _conn.CreateCommand();
-            pragma.CommandText = "PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON;";
+            pragma.CommandText = """
+                PRAGMA synchronous=FULL;
+                PRAGMA foreign_keys=ON;
+                PRAGMA busy_timeout=10000;
+                PRAGMA wal_autocheckpoint=1000;
+                """;
             pragma.ExecuteNonQuery();
 
             Migrate();
@@ -1020,14 +1046,46 @@ public sealed class AtomicLedgerStore : IDisposable
     private SqliteTransaction BeginImmediate() =>
         _conn.BeginTransaction(System.Data.IsolationLevel.Serializable);
 
+    public void CheckpointWal()
+    {
+        lock (_writeLock)
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            CheckpointWalCore();
+        }
+    }
+
+    private void CheckpointWalCore()
+    {
+        using var command = _conn.CreateCommand();
+        command.CommandText = "PRAGMA wal_checkpoint(TRUNCATE);";
+        using var reader = command.ExecuteReader();
+        if (!reader.Read())
+            throw new IOException("SQLite did not return a WAL checkpoint result.");
+
+        if (reader.GetInt32(0) != 0)
+            throw new IOException("SQLite could not complete the WAL checkpoint because the database is busy.");
+    }
+
     public void Dispose()
     {
         lock (_writeLock)
         {
-            _conn.Close();
-            SqliteConnection.ClearPool(_conn);
-            _conn.Dispose();
-            CryptographicOperations.ZeroMemory(_hmacKey);
+            if (_disposed)
+                return;
+
+            try
+            {
+                CheckpointWalCore();
+            }
+            finally
+            {
+                _conn.Close();
+                SqliteConnection.ClearPool(_conn);
+                _conn.Dispose();
+                CryptographicOperations.ZeroMemory(_hmacKey);
+                _disposed = true;
+            }
         }
     }
 }

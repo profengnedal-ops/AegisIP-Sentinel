@@ -3,6 +3,7 @@ using System.Net.NetworkInformation;
 using System.Runtime.Versioning;
 using AegisIP.Core.Models;
 using AegisIP.Core.Policy;
+using AegisIP.Core.Time;
 using AegisIP.Storage;
 
 namespace AegisIP.Service.Enforcement;
@@ -23,6 +24,7 @@ public enum FirewallBlockResult
 }
 
 [SupportedOSPlatform("windows")]
+// [Draft / Needs Local Verification] Live firewall reconciliation and TTL behavior remain untested in VMs.
 public sealed class WindowsFirewallAdapter
 {
     private const string RulePrefix = "AegisIP_TTL_Block_";
@@ -34,6 +36,9 @@ public sealed class WindowsFirewallAdapter
     private readonly object _sync = new();
     private readonly Dictionary<string, ActiveFirewallBlock> _activeBlocks =
         new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, MonotonicDeadline> _monotonicExpirations =
+        new(StringComparer.OrdinalIgnoreCase);
+    private readonly IMonotonicClock _monotonicClock;
     private volatile bool _dryRun = true;
     private volatile bool _reconciled;
 
@@ -45,10 +50,14 @@ public sealed class WindowsFirewallAdapter
 
     public bool IsReady => _reconciled;
 
-    public WindowsFirewallAdapter(AtomicLedgerStore ledger, bool dryRun = true)
+    public WindowsFirewallAdapter(
+        AtomicLedgerStore ledger,
+        bool dryRun = true,
+        IMonotonicClock? monotonicClock = null)
     {
         _ledger = ledger;
         _dryRun = dryRun;
+        _monotonicClock = monotonicClock ?? new SystemMonotonicClock();
     }
 
     public IReadOnlyCollection<ActiveFirewallBlock> GetActiveBlocks()
@@ -74,6 +83,7 @@ public sealed class WindowsFirewallAdapter
 
         string canonicalIp = ip.ToString();
         string ruleName = CreateRuleName(ip);
+        MonotonicDeadline monotonicExpiry = MonotonicDeadline.Start(_monotonicClock, ttl);
         if (protectedManagementPeer || IsProtectedLocalTarget(ip))
             return RejectProtectedTarget(ip, eventId, actor,
                 protectedManagementPeer ? "active-management-connection" : "local-interface-or-gateway");
@@ -121,6 +131,7 @@ public sealed class WindowsFirewallAdapter
                 _ledger.MarkFirewallBlockActive(canonicalIp, restored);
                 _activeBlocks[canonicalIp] = new ActiveFirewallBlock(
                     canonicalIp, ruleName, eventId, expiresAt);
+                _monotonicExpirations[canonicalIp] = monotonicExpiry;
                 return FirewallBlockResult.Applied;
             }
             catch
@@ -158,6 +169,7 @@ public sealed class WindowsFirewallAdapter
                     actorProcessId
                 });
                 _activeBlocks.Remove(canonicalIp);
+                _monotonicExpirations.Remove(canonicalIp);
                 return removed;
             }
             catch
@@ -181,6 +193,7 @@ public sealed class WindowsFirewallAdapter
                     ruleStore.RemoveAll();
                     _ledger.ClearPersistedFirewallBlocks(actor);
                     _activeBlocks.Clear();
+                    _monotonicExpirations.Clear();
                     _reconciled = true;
                     return;
                 }
@@ -189,10 +202,13 @@ public sealed class WindowsFirewallAdapter
                 DateTimeOffset now = DateTimeOffset.UtcNow;
                 var expectedRules = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                 _activeBlocks.Clear();
+                _monotonicExpirations.Clear();
                 foreach (StoredFirewallBlock block in storedBlocks)
                 {
                     IPAddress ip = ValidateStoredBlock(block);
-                    if (block.ExpiresAtUtc <= now)
+                    MonotonicDeadline deadline = MonotonicDeadline.Restore(
+                        _monotonicClock, now, block.CreatedAtUtc, block.ExpiresAtUtc);
+                    if (deadline.IsExpired(_monotonicClock))
                     {
                         ruleStore.Remove(block.RuleName);
                         _ledger.RemovePersistedFirewallBlock(
@@ -207,6 +223,7 @@ public sealed class WindowsFirewallAdapter
                     _ledger.MarkFirewallBlockActive(block.RemoteIp, restored);
                     _activeBlocks[block.RemoteIp] = new ActiveFirewallBlock(
                         block.RemoteIp, block.RuleName, block.EventId, block.ExpiresAtUtc);
+                    _monotonicExpirations[block.RemoteIp] = deadline;
                     expectedRules.Add(block.RuleName);
                 }
 
@@ -234,6 +251,7 @@ public sealed class WindowsFirewallAdapter
             ruleStore.RemoveAll();
             _ledger.ClearPersistedFirewallBlocks(actor, actorWindowsSid, actorProcessId);
             _activeBlocks.Clear();
+            _monotonicExpirations.Clear();
             _reconciled = true;
         }
     }
@@ -245,7 +263,7 @@ public sealed class WindowsFirewallAdapter
             try
             {
                 StoredFirewallBlock[] expired = _ledger.GetFirewallBlocks()
-                    .Where(block => block.ExpiresAtUtc <= DateTimeOffset.UtcNow)
+                    .Where(IsExpired)
                     .ToArray();
                 if (expired.Length == 0)
                     return 0;
@@ -260,6 +278,7 @@ public sealed class WindowsFirewallAdapter
                     _ledger.RemovePersistedFirewallBlock(
                         block.RemoteIp, "FIREWALL_BLOCK_TTL_EXPIRED", "ttl_reaper");
                     _activeBlocks.Remove(block.RemoteIp);
+                    _monotonicExpirations.Remove(block.RemoteIp);
                 }
 
                 return removed;
@@ -291,12 +310,13 @@ public sealed class WindowsFirewallAdapter
                 foreach (StoredFirewallBlock block in pending)
                 {
                     IPAddress ip = ValidateStoredBlock(block);
-                    if (block.ExpiresAtUtc <= DateTimeOffset.UtcNow)
+                    if (IsExpired(block))
                     {
                         ruleStore.Remove(block.RuleName);
                         _ledger.RemovePersistedFirewallBlock(
                             block.RemoteIp, "FIREWALL_BLOCK_TTL_EXPIRED", "ttl_reaper");
                         _activeBlocks.Remove(block.RemoteIp);
+                        _monotonicExpirations.Remove(block.RemoteIp);
                         continue;
                     }
 
@@ -307,6 +327,11 @@ public sealed class WindowsFirewallAdapter
                     _ledger.MarkFirewallBlockActive(block.RemoteIp, restored);
                     _activeBlocks[block.RemoteIp] = new ActiveFirewallBlock(
                         block.RemoteIp, block.RuleName, block.EventId, block.ExpiresAtUtc);
+                    _monotonicExpirations[block.RemoteIp] = MonotonicDeadline.Restore(
+                        _monotonicClock,
+                        DateTimeOffset.UtcNow,
+                        block.CreatedAtUtc,
+                        block.ExpiresAtUtc);
                 }
             }
             catch
@@ -334,12 +359,23 @@ public sealed class WindowsFirewallAdapter
     private static IPAddress ValidateStoredBlock(StoredFirewallBlock block)
     {
         if (!IPAddress.TryParse(block.RemoteIp, out var ip) ||
-            !string.Equals(block.RuleName, CreateRuleName(ip), StringComparison.Ordinal))
+            !string.Equals(block.RuleName, CreateRuleName(ip), StringComparison.Ordinal) ||
+            block.EventId <= 0 ||
+            block.ExpiresAtUtc <= block.CreatedAtUtc ||
+            block.ExpiresAtUtc - block.CreatedAtUtc > TimeSpan.FromDays(7))
         {
-            throw new InvalidDataException("A persisted firewall block has an invalid IP or rule name.");
+            throw new InvalidDataException("A persisted firewall block has invalid identity, event, or TTL data.");
         }
 
         return ip;
+    }
+
+    private bool IsExpired(StoredFirewallBlock block)
+    {
+        if (_monotonicExpirations.TryGetValue(block.RemoteIp, out MonotonicDeadline deadline))
+            return deadline.IsExpired(_monotonicClock);
+
+        return block.ExpiresAtUtc <= DateTimeOffset.UtcNow;
     }
 
     private static bool IsProtectedLocalTarget(IPAddress ip)

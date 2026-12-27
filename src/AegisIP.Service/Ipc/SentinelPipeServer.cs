@@ -17,6 +17,7 @@ using Microsoft.Win32.SafeHandles;
 
 namespace AegisIP.Service.Ipc;
 
+// [Draft / Needs Local Verification] Identity checks and handshake need installed-service acceptance testing.
 public sealed class SentinelPipeServer : BackgroundService
 {
     private static readonly JsonSerializerOptions JsonOptions = CreateJsonOptions();
@@ -94,33 +95,91 @@ public sealed class SentinelPipeServer : BackgroundService
     {
         ClientIdentity client = CaptureClientIdentity(pipe);
         Session? session = null;
+        bool handshakeComplete = false;
 
         while (pipe.IsConnected && !stoppingToken.IsCancellationRequested)
         {
             using var readTimeout = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);
-            readTimeout.CancelAfter(session is null ? TimeSpan.FromSeconds(30) : TimeSpan.FromMinutes(10));
+            readTimeout.CancelAfter(!handshakeComplete || session is null
+                ? TimeSpan.FromSeconds(30)
+                : TimeSpan.FromMinutes(10));
             IpcRequest request = await ReadRequestAsync(pipe, readTimeout.Token);
 
             IpcResponse response;
-            try
+            ClientIdentity currentClient = CaptureClientIdentity(pipe);
+            if (currentClient.ProcessId != client.ProcessId ||
+                currentClient.SessionId != client.SessionId ||
+                !string.Equals(currentClient.WindowsSid, client.WindowsSid, StringComparison.Ordinal))
             {
-                JsonElement payload = Dispatch(request, client, session, stoppingToken,
-                    updatedSession => session = updatedSession);
-                response = new IpcResponse(request.RequestId, true, payload);
+                response = Failure(request, "The Windows identity or session changed during the pipe connection.");
+                await WriteResponseAsync(pipe, response, stoppingToken);
+                break;
             }
-            catch (UnauthorizedAccessException)
+
+            if (!handshakeComplete)
             {
-                response = Failure(request, "The authenticated account or Windows identity is not authorized.");
+                if (request.Operation != IpcOperation.Handshake ||
+                    request.ProtocolVersion != PipeProtocol.HandshakeVersion)
+                {
+                    response = Failure(request, "A compatible IPC handshake is required before other operations.");
+                    await WriteResponseAsync(pipe, response, stoppingToken);
+                    break;
+                }
+
+                try
+                {
+                    ProtocolHandshakeRequest handshake = ReadPayload<ProtocolHandshakeRequest>(request);
+                    int negotiatedVersion = PipeProtocol.NegotiateVersion(handshake);
+                    JsonElement payload = JsonSerializer.SerializeToElement(
+                        new ProtocolHandshakeResponse(negotiatedVersion, "AegisIP.Service"),
+                        JsonOptions);
+                    response = new IpcResponse(
+                        negotiatedVersion,
+                        request.RequestId,
+                        true,
+                        payload);
+                    handshakeComplete = true;
+                }
+                catch (Exception ex) when (ex is ArgumentException or PipeProtocolException)
+                {
+                    response = Failure(request, ex.Message);
+                    await WriteResponseAsync(pipe, response, stoppingToken);
+                    break;
+                }
             }
-            catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or FormatException)
+            else if (request.Operation == IpcOperation.Handshake ||
+                     request.ProtocolVersion != PipeProtocol.CurrentVersion)
             {
-                response = Failure(request, ex.Message);
+                response = Failure(request, "The IPC protocol version is unsupported or the handshake was repeated.");
+                await WriteResponseAsync(pipe, response, stoppingToken);
+                break;
             }
-            catch (Exception ex)
+            else
             {
-                _logger.LogError(ex, "AegisIP IPC operation {Operation} failed for {WindowsSid}.",
-                    request.Operation, client.WindowsSid);
-                response = Failure(request, "The service could not complete the requested operation.");
+                try
+                {
+                    JsonElement payload = Dispatch(request, client, session, stoppingToken,
+                        updatedSession => session = updatedSession);
+                    response = new IpcResponse(
+                        PipeProtocol.CurrentVersion,
+                        request.RequestId,
+                        true,
+                        payload);
+                }
+                catch (UnauthorizedAccessException)
+                {
+                    response = Failure(request, "The authenticated account or Windows identity is not authorized.");
+                }
+                catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or FormatException)
+                {
+                    response = Failure(request, ex.Message);
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogError(ex, "AegisIP IPC operation {Operation} failed for {WindowsSid}.",
+                        request.Operation, client.WindowsSid);
+                    response = Failure(request, "The service could not complete the requested operation.");
+                }
             }
 
             await WriteResponseAsync(pipe, response, stoppingToken);
@@ -338,10 +397,11 @@ public sealed class SentinelPipeServer : BackgroundService
             throw new UnauthorizedAccessException("Only local interactive Windows sessions may use this pipe.");
 
         using var process = Process.GetProcessById(client.ProcessId);
-        if (process.SessionId == 0)
+        int sessionId = process.SessionId;
+        if (sessionId == 0)
             throw new UnauthorizedAccessException("Session-zero processes may not use the interactive control pipe.");
 
-        return client;
+        return client with { SessionId = sessionId };
     }
 
     private bool AllowAuthenticationAttempt(string sid)
@@ -418,7 +478,12 @@ public sealed class SentinelPipeServer : BackgroundService
         JsonSerializer.SerializeToElement(new OperationResult(true), JsonOptions);
 
     private static IpcResponse Failure(IpcRequest request, string message) =>
-        new(request.RequestId, false, JsonSerializer.SerializeToElement(new OperationResult(false), JsonOptions), message);
+        new(
+            PipeProtocol.CurrentVersion,
+            request.RequestId,
+            false,
+            JsonSerializer.SerializeToElement(new OperationResult(false), JsonOptions),
+            message);
 
     private static async Task<IpcRequest> ReadRequestAsync(Stream stream, CancellationToken cancellationToken)
     {
@@ -462,6 +527,11 @@ public sealed class SentinelPipeServer : BackgroundService
     private static extern bool GetNamedPipeClientProcessId(SafePipeHandle pipe, out uint clientProcessId);
 
     private sealed record Session(UserAccount Account);
-    private sealed record ClientIdentity(string WindowsSid, int ProcessId, bool IsInteractiveLocalUser, bool IsWindowsAdministrator);
+    private sealed record ClientIdentity(
+        string WindowsSid,
+        int ProcessId,
+        bool IsInteractiveLocalUser,
+        bool IsWindowsAdministrator,
+        int SessionId = 0);
     private sealed record LoginAttempt(DateTimeOffset WindowStartedUtc, int Failures);
 }

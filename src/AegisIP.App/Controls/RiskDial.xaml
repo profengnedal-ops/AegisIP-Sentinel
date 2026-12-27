@@ -1,0 +1,33 @@
+<UserControl x:Class="AegisIP.App.Controls.RiskDial"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+        <TextBlock Text="DETERMINISTIC RISK DIAL" FontWeight="SemiBold" Foreground="#E5EDF7"
+                   HorizontalAlignment="Center"/>
+        <Grid Grid.Row="1" Width="148" Height="148" HorizontalAlignment="Center" VerticalAlignment="Center">
+            <Ellipse Stroke="#18354F" StrokeThickness="14"/>
+            <Ellipse Stroke="#38BDF8" StrokeThickness="14"
+                     StrokeDashArray="28 5" RenderTransformOrigin="0.5,0.5">
+                <Ellipse.RenderTransform>
+                    <RotateTransform Angle="-90"/>
+                </Ellipse.RenderTransform>
+            </Ellipse>
+            <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center">
+                <TextBlock Text="{Binding Score, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                           FontSize="28" FontWeight="Bold" Foreground="#F8FAFC"
+                           HorizontalAlignment="Center"/>
+                <TextBlock Text="{Binding ActionLabel, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                           FontSize="10" FontWeight="Bold" Foreground="#2DD4BF"
+                           HorizontalAlignment="Center"/>
+            </StackPanel>
+        </Grid>
+        <TextBlock Grid.Row="2" Text="{Binding ContextText, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                   Foreground="#94A3B8" FontSize="11" HorizontalAlignment="Center"
+                   TextWrapping="Wrap" TextAlignment="Center"/>
+    </Grid>
+</UserControl>

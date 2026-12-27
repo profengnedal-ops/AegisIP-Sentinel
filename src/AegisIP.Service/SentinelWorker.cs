@@ -11,6 +11,7 @@ using AegisIP.Storage;
 
 namespace AegisIP.Service;
 
+// [Draft / Needs Local Verification] TTL and service-worker behavior require isolated VM acceptance tests.
 public sealed class SentinelWorker : BackgroundService
 {
     private readonly ILogger<SentinelWorker> _logger;
@@ -34,7 +35,7 @@ public sealed class SentinelWorker : BackgroundService
             AlertThreshold = settings.AlertThreshold,
             TempBlockThreshold = settings.BlockThreshold
         };
-        _firewall = new WindowsFirewallAdapter(_ledger, _config.DryRun);
+        _firewall = new WindowsFirewallAdapter(_ledger, _config.DryRun, _clock);
         _gate = new PolicyGate(_config);
         _tracker = new BoundedIpTracker(_config);
     }

@@ -4,14 +4,33 @@ using AegisIP.Core.Scoring;
 
 namespace AegisIP.Ipc;
 
+// [Draft / Needs Local Verification] Protocol version negotiation requires live service/app interoperability tests.
 public static class PipeConstants
 {
     public const string ControlPipeName = "AegisIP.Sentinel.Control";
     public const int MaxFrameBytes = 1024 * 1024;
 }
 
+public static class PipeProtocol
+{
+    public const int HandshakeVersion = 0;
+    public const int CurrentVersion = 1;
+
+    public static int NegotiateVersion(ProtocolHandshakeRequest request)
+    {
+        if (request.MinimumVersion < 1 || request.MaximumVersion < request.MinimumVersion)
+            throw new PipeProtocolException("The client supplied an invalid protocol version range.");
+
+        if (CurrentVersion < request.MinimumVersion || CurrentVersion > request.MaximumVersion)
+            throw new PipeProtocolException("The client and service do not share a supported IPC protocol version.");
+
+        return CurrentVersion;
+    }
+}
+
 public enum IpcOperation
 {
+    Handshake,
     GetSetupStatus,
     CreateFirstAdmin,
     Authenticate,
@@ -26,13 +45,27 @@ public enum IpcOperation
     UpdateUserPermissions
 }
 
-public sealed record IpcRequest(Guid RequestId, IpcOperation Operation, JsonElement Payload);
+public sealed record IpcRequest(
+    int ProtocolVersion,
+    Guid RequestId,
+    IpcOperation Operation,
+    JsonElement Payload);
 
 public sealed record IpcResponse(
+    int ProtocolVersion,
     Guid RequestId,
     bool Success,
     JsonElement Payload,
     string? Error = null);
+
+public sealed record ProtocolHandshakeRequest(
+    int MinimumVersion,
+    int MaximumVersion,
+    string ClientName);
+
+public sealed record ProtocolHandshakeResponse(
+    int NegotiatedVersion,
+    string ServiceName);
 
 public sealed record EmptyPayload;
 public sealed record SetupStatus(bool AdminInitialized);
@@ -67,6 +100,8 @@ public enum ControlCommandKind
     SetDryRunMode,
     ResetCircuitBreaker
 }
+
+public sealed class PipeProtocolException(string message) : IOException(message);
 
 public sealed record ServiceStatusSnapshot(
     DateTimeOffset TimestampUtc,

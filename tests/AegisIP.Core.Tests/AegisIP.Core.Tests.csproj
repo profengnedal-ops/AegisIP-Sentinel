@@ -10,6 +10,7 @@
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\..\src\AegisIP.Core\AegisIP.Core.csproj" />
+    <ProjectReference Include="..\..\src\AegisIP.Ipc\AegisIP.Ipc.csproj" />
     <ProjectReference Include="..\..\src\AegisIP.Storage\AegisIP.Storage.csproj" />
   </ItemGroup>
 </Project>
