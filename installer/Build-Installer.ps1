@@ -1,12 +1,20 @@
 param(
     [string] $Version = '1.0.0',
-    [string[]] $Architectures = @('win-x64', 'win-x86')
+    [string[]] $Architectures = @('win-x64', 'win-x86'),
+    [string] $BuildDirectory,
+    [string] $OutputDirectory
 )
 
 $ErrorActionPreference = 'Stop'
 $repositoryRoot = Split-Path -Parent $PSScriptRoot
 $buildRoot = Join-Path $PSScriptRoot 'build'
 $outputRoot = Join-Path $PSScriptRoot 'dist'
+if (-not [string]::IsNullOrWhiteSpace($BuildDirectory)) {
+    $buildRoot = [System.IO.Path]::GetFullPath($BuildDirectory)
+}
+if (-not [string]::IsNullOrWhiteSpace($OutputDirectory)) {
+    $outputRoot = [System.IO.Path]::GetFullPath($OutputDirectory)
+}
 $solution = Join-Path $repositoryRoot 'AegisIP.sln'
 $innoCompiler = Get-Command 'ISCC.exe' -ErrorAction SilentlyContinue
 
@@ -35,6 +43,9 @@ foreach ($architecture in $Architectures) {
         throw "Unsupported architecture '$architecture'. Use win-x64 or win-x86."
     }
 }
+if ($Architectures.Count -eq 0) {
+    throw 'At least one architecture must be selected.'
+}
 
 $dotnet = Get-Command 'dotnet.exe' -ErrorAction SilentlyContinue
 if ($null -eq $dotnet) {
@@ -54,6 +65,7 @@ if ($LASTEXITCODE -ne 0) { throw "Locked dependency restore failed with exit cod
 if ($LASTEXITCODE -ne 0) { throw "Tests failed with exit code $LASTEXITCODE." }
 
 New-Item -ItemType Directory -Force -Path $buildRoot, $outputRoot | Out-Null
+$installerFiles = [System.Collections.Generic.List[string]]::new()
 foreach ($architecture in $Architectures) {
     $architectureRoot = Join-Path $buildRoot $architecture
     $appOutput = Join-Path $architectureRoot 'app'
@@ -72,6 +84,18 @@ foreach ($architecture in $Architectures) {
     $installerScript = Join-Path $PSScriptRoot 'AegisIP.iss'
     & $innoCompilerPath "/DAppVersion=$Version" "/DAppArch=$innoArchitecture" "/DBuildRoot=$buildRoot" "/O$outputRoot" $installerScript
     if ($LASTEXITCODE -ne 0) { throw "Inno Setup compilation for $architecture failed with exit code $LASTEXITCODE." }
+
+    $installerPath = Join-Path $outputRoot "AegisIP-Sentinel-win-$innoArchitecture-Setup.exe"
+    if (-not (Test-Path -LiteralPath $installerPath -PathType Leaf)) {
+        throw "The installer for $architecture was not created at '$installerPath'."
+    }
+    $installerFiles.Add($installerPath)
 }
+
+$checksumLines = foreach ($installerPath in $installerFiles) {
+    $hash = (Get-FileHash -LiteralPath $installerPath -Algorithm SHA256).Hash.ToLowerInvariant()
+    "$hash  $([System.IO.Path]::GetFileName($installerPath))"
+}
+Set-Content -LiteralPath (Join-Path $outputRoot 'SHA256SUMS.txt') -Value $checksumLines -Encoding Ascii
 
 Write-Output "Installers created in '$outputRoot'."

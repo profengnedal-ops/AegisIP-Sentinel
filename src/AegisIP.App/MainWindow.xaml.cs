@@ -5,10 +5,12 @@ namespace AegisIP.App;
 
 public partial class MainWindow : Window
 {
-    private readonly MainWindowViewModel _viewModel = new();
+    private readonly MainWindowViewModel _viewModel;
 
     public MainWindow()
     {
+        _viewModel = new MainWindowViewModel();
+        Application.Current.Resources["Language"] = _viewModel.Language;
         InitializeComponent();
         DataContext = _viewModel;
     }

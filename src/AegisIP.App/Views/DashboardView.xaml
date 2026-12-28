@@ -14,38 +14,57 @@
 
         <Border Grid.Row="0" Style="{StaticResource CardBorder}" Margin="0,0,0,8" Padding="12,8">
             <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                     <Ellipse Width="8" Height="8" Fill="#2DD4BF" Margin="0,0,8,0"/>
-                    <TextBlock Text="LOCAL SECURITY OPERATIONS" FontWeight="Bold" Foreground="#C7D4E2"/>
-                    <TextBlock Text="  /  live service snapshot" Foreground="#7890A6" Margin="8,2,0,0"/>
+                    <TextBlock Text="{Binding [DashboardHeader], Source={StaticResource Language}}"
+                               FontWeight="Bold" Foreground="#C7D4E2"/>
+                    <TextBlock Text="{Binding [DashboardSnapshot], Source={StaticResource Language}}"
+                               Foreground="#7890A6" Margin="8,2,0,0"/>
                 </StackPanel>
-                <TextBlock Text="TCP/IPv4 • 2 SECOND POLL" HorizontalAlignment="Left"
-                           VerticalAlignment="Center" FontSize="10" Foreground="#7890A6"/>
+                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center"
+                            FlowDirection="LeftToRight">
+                    <Button Content="{Binding [MapButton], Source={StaticResource Language}}"
+                            Command="{Binding OpenThreatMapCommand}" Padding="10,6" Margin="0,0,6,0"
+                            Background="#182A3B" Foreground="#C7D4E2" BorderBrush="#1E3A52"
+                            ToolTip="{Binding [MapDisclaimer], Source={StaticResource Language}}"/>
+                    <Button Content="{Binding [AiButton], Source={StaticResource Language}}"
+                            Command="{Binding RunAiAdvisorCommand}" Padding="10,6"
+                            Background="#167FA7" Foreground="White" BorderBrush="#38BDF8"
+                            ToolTip="{Binding [AiDisclaimer], Source={StaticResource Language}}"/>
+                </StackPanel>
             </Grid>
         </Border>
 
         <UniformGrid Grid.Row="1" Rows="1" Columns="4" Margin="0,0,0,8">
             <Border Style="{StaticResource KpiCardBorder}" Margin="0,0,6,0">
                 <StackPanel>
-                    <TextBlock Text="SYSTEM INTEGRITY" Foreground="#7890A6" FontSize="10" FontWeight="Bold"/>
+                    <TextBlock Text="{Binding [IntegrityTitle], Source={StaticResource Language}}"
+                               Foreground="#7890A6" FontSize="10" FontWeight="Bold"/>
                     <TextBlock Text="{Binding Integrity}" Foreground="#2DD4BF" FontSize="14" FontWeight="SemiBold" Margin="0,5,0,0"/>
                 </StackPanel>
             </Border>
             <Border Style="{StaticResource KpiCardBorder}" Margin="6,0,6,0">
                 <StackPanel>
-                    <TextBlock Text="RULESET / POLICY" Foreground="#7890A6" FontSize="10" FontWeight="Bold"/>
+                    <TextBlock Text="{Binding [RulesetTitle], Source={StaticResource Language}}"
+                               Foreground="#7890A6" FontSize="10" FontWeight="Bold"/>
                     <TextBlock Text="{Binding Ruleset}" Foreground="#38BDF8" FontSize="14" FontWeight="SemiBold" Margin="0,5,0,0"/>
                 </StackPanel>
             </Border>
             <Border Style="{StaticResource KpiCardBorder}" Margin="6,0,6,0">
                 <StackPanel>
-                    <TextBlock Text="DECISION RATIO" Foreground="#7890A6" FontSize="10" FontWeight="Bold"/>
+                    <TextBlock Text="{Binding [DecisionRatioTitle], Source={StaticResource Language}}"
+                               Foreground="#7890A6" FontSize="10" FontWeight="Bold"/>
                     <TextBlock Text="{Binding DecisionRatio}" Foreground="#FBBF24" FontSize="14" FontWeight="SemiBold" Margin="0,5,0,0"/>
                 </StackPanel>
             </Border>
             <Border Style="{StaticResource KpiCardBorder}" Margin="6,0,0,0">
                 <StackPanel>
-                    <TextBlock Text="ACTIVE PROTECTION" Foreground="#7890A6" FontSize="10" FontWeight="Bold"/>
+                    <TextBlock Text="{Binding [ProtectionTitle], Source={StaticResource Language}}"
+                               Foreground="#7890A6" FontSize="10" FontWeight="Bold"/>
                     <TextBlock Text="{Binding ServiceStatus}" Foreground="#FBBF24" FontSize="12" FontWeight="SemiBold" Margin="0,5,0,0" TextWrapping="Wrap"/>
                 </StackPanel>
             </Border>
@@ -79,15 +98,20 @@
             </Grid.ColumnDefinitions>
             <Border Grid.Column="0" Style="{StaticResource CardBorder}" Margin="0,0,6,0">
                 <StackPanel>
-                    <TextBlock Text="POLICY PATCH / DETERMINISTIC REPLAY" FontWeight="SemiBold" Foreground="#E5EDF7"/>
+                    <TextBlock Text="{Binding [PolicyTitle], Source={StaticResource Language}}"
+                               FontWeight="SemiBold" Foreground="#E5EDF7"/>
                     <StackPanel Orientation="Horizontal" Margin="0,10,0,8" FlowDirection="LeftToRight">
-                        <TextBlock Text="Alert" Foreground="#94A3B8" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                        <TextBlock Text="{Binding [Alert], Source={StaticResource Language}}"
+                                   Foreground="#94A3B8" VerticalAlignment="Center" Margin="0,0,6,0"/>
                         <TextBox Text="{Binding AlertThreshold, UpdateSourceTrigger=PropertyChanged}" Width="58"/>
-                        <TextBlock Text="Block" Foreground="#94A3B8" VerticalAlignment="Center" Margin="12,0,6,0"/>
+                        <TextBlock Text="{Binding [Block], Source={StaticResource Language}}"
+                                   Foreground="#94A3B8" VerticalAlignment="Center" Margin="12,0,6,0"/>
                         <TextBox Text="{Binding BlockThreshold, UpdateSourceTrigger=PropertyChanged}" Width="58"/>
-                        <Button Content="Run Replay" Command="{Binding RunReplayCommand}" Margin="12,0,0,0"
+                        <Button Content="{Binding [RunReplay], Source={StaticResource Language}}"
+                                Command="{Binding RunReplayCommand}" Margin="12,0,0,0"
                                 Padding="12,6" Background="#167FA7" Foreground="White" BorderBrush="#38BDF8"/>
-                        <Button Content="Approve &amp; Apply" Command="{Binding ApplyPolicyCommand}" Margin="8,0,0,0"
+                        <Button Content="{Binding [ApproveApply], Source={StaticResource Language}}"
+                                Command="{Binding ApplyPolicyCommand}" Margin="8,0,0,0"
                                 Padding="12,6" Background="#166534" Foreground="White" BorderBrush="#2DD4BF"/>
                     </StackPanel>
                     <TextBlock Text="{Binding ReplaySummary}" Foreground="#94A3B8" TextWrapping="Wrap"/>
@@ -95,12 +119,19 @@
             </Border>
             <Border Grid.Column="1" Style="{StaticResource CardBorder}" Margin="6,0,0,0">
                 <StackPanel>
-                    <TextBlock Text="CONNECTION / IP INSPECTOR" FontWeight="SemiBold" Foreground="#E5EDF7"/>
-                    <TextBlock Text="{Binding IpInspectorScope}" Margin="0,10,0,8" Foreground="#FBBF24"/>
-                    <TextBlock Text="{Binding LastError}" Foreground="#FB7185" TextWrapping="Wrap"/>
-                    <Button Content="Refresh Service Snapshot" Command="{Binding RefreshCommand}"
-                            HorizontalAlignment="Left" Padding="12,7" Margin="0,8,0,0"
-                            Background="#167FA7" Foreground="White" BorderBrush="#38BDF8"/>
+                    <TextBlock Text="{Binding [InspectorTitle], Source={StaticResource Language}}"
+                               FontWeight="SemiBold" Foreground="#E5EDF7"/>
+                    <TextBlock Text="{Binding IpInspectorScope}" Foreground="#FBBF24"
+                               TextWrapping="Wrap" FontSize="10" MaxHeight="28"/>
+                    <TextBlock Text="{Binding ActiveConnectionsText}" Foreground="#A9BACD"
+                               TextWrapping="Wrap" FontSize="10" MaxHeight="20"/>
+                    <TextBlock Text="{Binding LastError}" Foreground="#FB7185"
+                               TextWrapping="Wrap" FontSize="10" MaxHeight="25"/>
+                    <ScrollViewer Height="56" VerticalScrollBarVisibility="Auto"
+                                  HorizontalScrollBarVisibility="Disabled">
+                        <TextBlock Text="{Binding AdvisorSummary}" Foreground="#94A3B8"
+                                   TextWrapping="Wrap" FontSize="10"/>
+                    </ScrollViewer>
                 </StackPanel>
             </Border>
         </Grid>
@@ -112,16 +143,26 @@
                       Background="#07111F" Foreground="#DCE7F2" RowBackground="#0D1B2D"
                       AlternatingRowBackground="#102238" BorderThickness="0">
                 <DataGrid.Columns>
-                    <DataGridTextColumn Header="Timestamp" Binding="{Binding Timestamp}" Width="150"/>
-                    <DataGridTextColumn Header="Source IP / Prefix" Binding="{Binding SourceIp}" Width="170"/>
-                    <DataGridTextColumn Header="Protocol" Binding="{Binding Protocol}" Width="95"/>
-                    <DataGridTextColumn Header="Process" Binding="{Binding Process}" Width="130"/>
-                    <DataGridTextColumn Header="Score" Binding="{Binding Score}" Width="70"/>
-                    <DataGridTextColumn Header="Decision" Binding="{Binding Decision}" Width="100"/>
-                    <DataGridTextColumn Header="Action" Binding="{Binding Action}" Width="100"/>
-                    <DataGridTextColumn Header="Triage" Binding="{Binding TriageLabel}" Width="100"/>
-                    <DataGridTextColumn Header="Signal Evidence" Binding="{Binding Evidence}" Width="*"/>
-                    <DataGridTextColumn Header="Audit Chain" Binding="{Binding AuditHashChain}" Width="100"/>
+                    <DataGridTextColumn Header="{Binding [ColumnTimestamp], Source={StaticResource Language}}"
+                                        Binding="{Binding Timestamp}" Width="150"/>
+                    <DataGridTextColumn Header="{Binding [ColumnSource], Source={StaticResource Language}}"
+                                        Binding="{Binding SourceIp}" Width="170"/>
+                    <DataGridTextColumn Header="{Binding [ColumnProtocol], Source={StaticResource Language}}"
+                                        Binding="{Binding Protocol}" Width="95"/>
+                    <DataGridTextColumn Header="{Binding [ColumnProcess], Source={StaticResource Language}}"
+                                        Binding="{Binding Process}" Width="130"/>
+                    <DataGridTextColumn Header="{Binding [ColumnScore], Source={StaticResource Language}}"
+                                        Binding="{Binding Score}" Width="70"/>
+                    <DataGridTextColumn Header="{Binding [ColumnDecision], Source={StaticResource Language}}"
+                                        Binding="{Binding DecisionLabel}" Width="100"/>
+                    <DataGridTextColumn Header="{Binding [ColumnAction], Source={StaticResource Language}}"
+                                        Binding="{Binding Action}" Width="100"/>
+                    <DataGridTextColumn Header="{Binding [ColumnTriage], Source={StaticResource Language}}"
+                                        Binding="{Binding TriageLabel}" Width="100"/>
+                    <DataGridTextColumn Header="{Binding [ColumnEvidence], Source={StaticResource Language}}"
+                                        Binding="{Binding Evidence}" Width="*"/>
+                    <DataGridTextColumn Header="{Binding [ColumnAudit], Source={StaticResource Language}}"
+                                        Binding="{Binding AuditHashChain}" Width="100"/>
                 </DataGrid.Columns>
             </DataGrid>
         </Border>

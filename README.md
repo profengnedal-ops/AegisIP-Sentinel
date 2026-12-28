@@ -44,11 +44,11 @@ dotnet publish .\src\AegisIP.App\AegisIP.App.csproj -c Release -r win-x86 --self
 dotnet publish .\src\AegisIP.Service\AegisIP.Service.csproj -c Release -r win-x86 --self-contained true
 ```
 
-لبناء حزم `Setup.exe` بعد تثبيت Inno Setup 6:
+لبناء حزم `Setup.exe` بعد تثبيت Inno Setup 6.7.3؛ ينشئ السكربت `SHA256SUMS.txt` تلقائياً للحزم التي بناها. يمكن تحديد مجلد مستقل حتى لا تُستبدل مخرجات سابقة:
 
 ```powershell
-.\installer\Build-Installer.ps1 -Version 1.0.0
-.\installer\Verify-InstallerChecksums.ps1 -Directory .\installer\dist
+.\installer\Build-Installer.ps1 -Version 1.0.0 -BuildDirectory 'D:\AegisIP-Setup\payload' -OutputDirectory 'D:\AegisIP-Setup\dist'
+.\installer\Verify-InstallerChecksums.ps1 -Directory 'D:\AegisIP-Setup\dist'
 ```
 
 ينشئ GitHub Actions حزمتي x64 وx86 عند الدفع إلى `main` أو فتح Pull Request إليها أو تشغيل `workflow_dispatch`، ويرفع الحزم مع `SHA256SUMS.txt` كـ Artifact لمدة 30 يوماً. عند دفع وسم مثل `v1.2.3` يستخدم الإصدار نفسه للمُثبّت.
@@ -62,12 +62,13 @@ dotnet publish .\src\AegisIP.Service\AegisIP.Service.csproj -c Release -r win-x8
 - .NET 10 هو خط LTS المستخدم حالياً. الحد الأدنى التقني للـ Windows لا يضمن استمرار تلقي النظام تحديثات أمنية: انتهى دعم إصدارات Windows 10 العادية (بما فيها Home/Pro وEnterprise/Education 22H2) في 14 أكتوبر 2025، كما انتهى دعم Windows 11 22H2. للاستخدام الأمني الفعلي استخدم إصدار Windows ما زال مدعوماً من Microsoft؛ Windows 10 يقتصر على إصدارات LTSC التي ما زالت ضمن دورة دعمها. راجع [دورة دعم Windows 10](https://learn.microsoft.com/en-us/lifecycle/products/windows-10-home-and-pro)، [دورة دعم Windows 11](https://learn.microsoft.com/en-us/lifecycle/products/windows-11-home-and-pro)، و[إصدارات Windows المدعومة لـ .NET](https://learn.microsoft.com/en-us/dotnet/core/install/windows).
 - أُنفذ عميل/خادم Named Pipe والتفويض في الخدمة، لكن لم يُختبر بعد سيناريو التشغيل الكامل على Windows مع خدمة مثبتة. مهلة اتصال غير مسجل الدخول 30 ثانية، و10 دقائق للجلسة المسجلة.
 - المصافحة الجديدة ومهلة طلب 30 ثانية وفحص SID/PID/Session لكل طلب لم تُختبر بعد مع الخدمة المثبتة؛ timeout لا يؤدي إلى إعادة محاولة تلقائية لتجنب تكرار أوامر غير idempotent.
+- اسم المشرف الأول `Admin` مفروض داخل الخدمة عند التهيئة الأولى، وكلمة المرور يختارها المشغّل ولا توجد كلمة مرور افتراضية مضمّنة؛ تُخزن الخدمة مشتق PBKDF2 بملح عشوائي وتسجل إنشاء الحساب في سجل التدقيق. تذكّر الواجهة بتغييرها قبل استخدام الإنتاج.
 - يستخدم التطبيق والخدمة سجل الخدمة المركزي ومفتاح DPAPI نفسه؛ تُؤرشف قاعدة الملف الشخصي القديمة دون دمجها أو اعتبارها جزءاً من سلسلة الثقة الجديدة.
 - مستشعر الاتصالات الحالي يقرأ جدول TCP عبر IP Helper لـ IPv4؛ لا يوجد التقاط حزم، محلل IDS، مراقبة UDP/IPv6 مكتملة، أو مراقبة دخول Windows.
-- لا توجد تغذية استخبارات تهديدات حية، خريطة هجمات عالمية، نموذج ذكاء اصطناعي مدرّب، أو تنسيق استجابة آلي متكامل. درجات المخاطر الحالية حتمية وليست تنبؤات AI.
+- يوجد زر يفتح خريطة Kaspersky كمرجع خارجي فقط؛ لا توجد تغذية خريطة أو استخبارات تهديدات داخلية، ولا نموذج ذكاء اصطناعي مدرّب. زر `AI System Monitor` يشغّل قواعد توصية محلية حتمية على لقطة الخدمة، ولا يرسل البيانات أو يغير الجدار الناري.
 - دورة قواعد الجدار الناري تحفظ `event_id` و`expires_at` وحالة `Pending/Active` في SQLite، وتستعيد القواعد السارية وتحذف المنتهية واليتيمة عند بدء الخدمة، مع تراجع يدوي، وحدود معدل/عدد، وحماية loopback والبوابة والمنافذ الإدارية. يظل Dry-Run افتراضياً؛ تفعيل التنفيذ الحي ممنوع قبل نجاح المصالحة. تعديلات TTL monotonic ومسارات COM موسومة `[Draft / Needs Local Verification]` حتى اختبارها على VM معزولة.
 - أضيف `installer\New-HyperVAcceptanceLab.ps1` لإنشاء شبكة Private وثلاث VMs، و`installer\New-CleanBaselineCheckpoints.ps1` لالتقاط baseline بعد تثبيت Windows يدوياً. كلاهما `[Draft / Needs Local Verification]` ولم يُنفّذ؛ يتطلبان وسائط مرخصة وحقوق Hyper-V.
-- الواجهة الحالية توفر شاشة دخول ولوحة حالة وسجل أحداث ومحاكاة Replay؛ عناصر التنقل الخاصة بسجل تدقيق مستقل وإدارة قواعد TTL والإعدادات ما زالت غير مكتملة. دعم RTL/LTR موجود على مستوى اتجاه العرض، وليس ترجمة كاملة لكل النصوص.
+- شاشتا الدخول والقيادة والقائمة وعناوين جدول الأحداث ورسائل IPC تدعم تبديل AR/EN فورياً مع RTL/LTR، ويُحفظ الاختيار في `%LocalAppData%\AegisIP\user-preferences.json` خارج بيانات الخدمة. نافذة إدارة المستخدمين المستقلة لا تزال غير مترجمة بالكامل؛ كما أن عناصر التنقل الخاصة بسجل تدقيق مستقل وإدارة قواعد TTL والإعدادات ليست شاشات منفذة بعد.
 
 ## خطة تحقق محلية وقبول حي
 

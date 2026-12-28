@@ -7,7 +7,8 @@
             <RowDefinition Height="*"/>
             <RowDefinition Height="Auto"/>
         </Grid.RowDefinitions>
-        <TextBlock Text="DETERMINISTIC RISK DIAL" FontWeight="SemiBold" Foreground="#E5EDF7"
+        <TextBlock Text="{Binding [RiskDialTitle], Source={StaticResource Language}}"
+                   FontWeight="SemiBold" Foreground="#E5EDF7"
                    HorizontalAlignment="Center"/>
         <Grid Grid.Row="1" Width="148" Height="148" HorizontalAlignment="Center" VerticalAlignment="Center">
             <Ellipse Stroke="#18354F" StrokeThickness="14"/>

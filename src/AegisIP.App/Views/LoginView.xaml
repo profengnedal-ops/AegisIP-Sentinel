@@ -15,10 +15,13 @@
             <Grid>
                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                     <Ellipse Width="8" Height="8" Fill="#FBBF24" Margin="0,0,8,0"/>
-                    <TextBlock Text="LOCAL SECURITY OPERATIONS" FontWeight="Bold" Foreground="#C7D4E2"/>
-                    <TextBlock Text="  /  Service authentication" Foreground="#7890A6" Margin="8,2,0,0"/>
+                    <TextBlock Text="{Binding [LoginSection], Source={StaticResource Language}}"
+                               FontWeight="Bold" Foreground="#C7D4E2"/>
+                    <TextBlock Text="{Binding [LoginServiceAuth], Source={StaticResource Language}}"
+                               Foreground="#7890A6" Margin="8,2,0,0"/>
                 </StackPanel>
-                <TextBlock Text="SESSION-0 / LOCALSYSTEM" HorizontalAlignment="Left"
+                <TextBlock Text="{Binding [LoginSession], Source={StaticResource Language}}"
+                           HorizontalAlignment="Left"
                            VerticalAlignment="Center" Foreground="#7890A6" FontSize="10"/>
             </Grid>
         </Border>
@@ -35,14 +38,19 @@
                            Foreground="#F8FAFC" Margin="0,0,0,8"/>
                 <TextBlock Text="{Binding Subtitle}" Foreground="#94A3B8"
                            TextWrapping="Wrap" Margin="0,0,0,16"/>
-                <TextBlock Text="اسم المستخدم" Foreground="#B7C5D6" Margin="0,0,0,5"/>
+                <TextBlock Text="{Binding [Username], Source={StaticResource Language}}"
+                           Foreground="#B7C5D6" Margin="0,0,0,5"/>
                 <TextBox Text="{Binding Username, UpdateSourceTrigger=PropertyChanged}"
+                         IsReadOnly="{Binding IsFirstAdminSetup}"
                          Height="36" Padding="8" FlowDirection="LeftToRight"/>
-                <TextBlock Text="كلمة المرور (8 أحرف على الأقل)" Foreground="#B7C5D6"
+                <TextBlock Text="{Binding [PasswordEntryLabel], Source={StaticResource Language}}"
+                           Foreground="#B7C5D6"
                            Margin="0,12,0,5"/>
                 <PasswordBox x:Name="PasswordField" Height="36" Padding="8"
                              FlowDirection="LeftToRight" PasswordChanged="PasswordField_PasswordChanged"/>
-                <Button Content="دخول / تهيئة" Command="{Binding SubmitCommand}"
+                <TextBlock Text="{Binding PasswordRotationHint}" Foreground="#FBBF24"
+                           TextWrapping="Wrap" FontSize="11" Margin="0,7,0,0"/>
+                <Button Content="{Binding SubmitButtonText}" Command="{Binding SubmitCommand}"
                         Height="38" Margin="0,16,0,0" Background="#167FA7"
                         Foreground="White" BorderBrush="#38BDF8" BorderThickness="1"
                         FontWeight="SemiBold"/>

@@ -2,7 +2,9 @@
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
     <DockPanel>
-        <TextBlock DockPanel.Dock="Top" Text="LOCAL HOST TOPOLOGY / TCP IPv4" FontWeight="SemiBold"
+        <TextBlock DockPanel.Dock="Top"
+                   Text="{Binding [TopologyTitle], Source={StaticResource Language}}"
+                   FontWeight="SemiBold"
                    Foreground="#E5EDF7" Margin="0,0,0,8"/>
         <Canvas x:Name="Surface" ClipToBounds="True" Background="#07111F"/>
     </DockPanel>

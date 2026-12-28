@@ -13,7 +13,13 @@ public sealed class ServicePipeClient : IDisposable
 
     public bool IsConnected => _client?.IsConnected == true;
     public IpcConnectionState ConnectionState { get; private set; } = IpcConnectionState.Disconnected;
-    public string LastError { get; private set; } = "لم تبدأ قناة Named Pipe.";
+    public string LastErrorKey { get; private set; } = "IpcNotStarted";
+
+    public string GetLocalizedError(LanguageService language)
+    {
+        ArgumentNullException.ThrowIfNull(language);
+        return language.Translate(LastErrorKey);
+    }
 
     public TResponse Send<TRequest, TResponse>(IpcOperation operation, TRequest payload)
     {
@@ -22,7 +28,7 @@ public sealed class ServicePipeClient : IDisposable
             var client = GetClientForUnregisteredSession();
             var response = client.Send<TRequest, TResponse>(operation, payload);
             ConnectionState = IpcConnectionState.Connected;
-            LastError = string.Empty;
+            ClearFailure();
             return response;
         }
         catch (Exception ex)
@@ -39,7 +45,7 @@ public sealed class ServicePipeClient : IDisposable
             var client = GetClientForUnregisteredSession();
             client.Send(operation, payload);
             ConnectionState = IpcConnectionState.Connected;
-            LastError = string.Empty;
+            ClearFailure();
         }
         catch (Exception ex)
         {
@@ -51,10 +57,15 @@ public sealed class ServicePipeClient : IDisposable
     public void MarkAuthenticated()
     {
         if (_client?.IsConnected != true)
-            throw new IOException("Cannot retain authentication because the authenticated pipe session is no longer connected.");
+        {
+            var exception = new IOException(
+                "Cannot retain authentication because the authenticated pipe session is no longer connected.");
+            UpdateFailure(exception);
+            throw exception;
+        }
 
         ConnectionState = IpcConnectionState.Connected;
-        LastError = string.Empty;
+        ClearFailure();
     }
 
     public void Reconnect(int timeoutMilliseconds = 30000)
@@ -62,7 +73,7 @@ public sealed class ServicePipeClient : IDisposable
         _client?.Dispose();
         _client = new SentinelPipeClient(requestTimeoutMilliseconds: timeoutMilliseconds);
         ConnectionState = IpcConnectionState.Connected;
-        LastError = string.Empty;
+        ClearFailure();
     }
 
     public void ResetAfterSessionSwitch()
@@ -70,7 +81,7 @@ public sealed class ServicePipeClient : IDisposable
         _client?.Dispose();
         _client = null;
         ConnectionState = IpcConnectionState.Disconnected;
-        LastError = "تمت إعادة قفل الجلسة؛ يلزم مصادقة Windows جديدة.";
+        LastErrorKey = "IpcSessionReset";
     }
 
     private SentinelPipeClient GetClientForUnregisteredSession()
@@ -96,26 +107,31 @@ public sealed class ServicePipeClient : IDisposable
         if (exception is TimeoutException)
         {
             ConnectionState = IpcConnectionState.TimedOut;
-            LastError = "مهلة Named Pipe: لم تستجب الخدمة خلال المهلة. لا يُعاد تنفيذ الأمر المتغير للحالة تلقائياً.";
+            LastErrorKey = "IpcTimeout";
         }
         else if (exception is PipeRequestException)
         {
             ConnectionState = IpcConnectionState.Rejected;
-            LastError = $"رفضت الخدمة الطلب: {exception.Message}";
+            LastErrorKey = "IpcRejected";
         }
         else if (exception is UnauthorizedAccessException)
         {
             ConnectionState = IpcConnectionState.Unauthorized;
-            LastError = $"هوية/صلاحية غير معتمدة: {exception.Message}";
+            LastErrorKey = "IpcUnauthorized";
         }
         else
         {
             ConnectionState = IpcConnectionState.ServiceUnavailable;
-            LastError = $"خدمة AegisIP غير متاحة: {exception.Message}";
+            LastErrorKey = "IpcUnavailable";
         }
 
         _client?.Dispose();
         _client = null;
+    }
+
+    private void ClearFailure()
+    {
+        LastErrorKey = "IpcNotStarted";
     }
 }
 

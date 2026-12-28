@@ -1,5 +1,10 @@
 using System.Collections.ObjectModel;
+using System.Globalization;
+using System.IO;
+using System.Net;
 using AegisIP.App.Services;
+using AegisIP.Core.Advisory;
+using AegisIP.Core.Localization;
 using AegisIP.Core.Models;
 using AegisIP.Core.Scoring;
 using AegisIP.Ipc;
@@ -15,40 +20,55 @@ public sealed record ConnectionViewModel(
     string Process,
     double Score,
     DecisionAction Decision,
+    string DecisionLabel,
     string Action,
     string TriageLabel,
     string Evidence,
     string AuditHashChain);
 
-public sealed class DashboardViewModel : ObservableObject
+public sealed class DashboardViewModel : ObservableObject, IDisposable
 {
     private readonly ServicePipeClient _pipe;
     private readonly UserAccount _account;
+    private readonly LanguageService _language;
+    private readonly IAiAdvisorService _advisor;
+    private readonly ExternalLinkService _externalLinkService;
+    private readonly string _globalThreatMapUrl;
     private DashboardSnapshot? _snapshot;
-    private string _integrity = "لم يُقرأ خط أساس التدقيق";
-    private string _ruleset = "سياسة محلية";
-    private string _decisionRatio = "لا توجد قرارات مسجلة";
-    private string _serviceStatus = "غير متصل";
-    private string _dialScore = "0.00";
-    private string _dialAction = "MONITOR";
-    private string _dialContext = "لا توجد بيانات خدمة مسجلة";
-    private string _replaySummary = "شغّل المحاكاة التاريخية دون تغيير السياسة.";
-    private string _lastError = string.Empty;
-    private double _alertThreshold = 0.40;
-    private double _blockThreshold = 0.70;
-    private string _ipInspectorScope = "TCP/IPv4 — IPv6 وUDP والتقاط الحزم خارج النطاق";
-    private bool _dryRun = true;
     private ConnectionViewModel? _selectedEvent;
+    private double _alertThreshold = 40;
+    private double _blockThreshold = 70;
     private double _portWeight;
     private double _frequencyWeight;
     private double _ewmaWeight;
+    private bool _dryRun = true;
     private ReplayReport? _lastReplay;
     private (double Alert, double Block)? _lastReplayThresholds;
+    private string _replaySummaryKey = "ReplayInitial";
+    private string? _lastErrorKey;
+    private string? _advisorErrorKey;
+    private AiAdvisorReport? _advisorReport;
+    private AiSystemSnapshot? _advisorSnapshot;
+    private IpcConnectionState? _failedConnectionState;
 
-    public DashboardViewModel(ServicePipeClient pipe, UserAccount account)
+    public DashboardViewModel(
+        ServicePipeClient pipe,
+        UserAccount account,
+        LanguageService language,
+        string globalThreatMapUrl,
+        IAiAdvisorService? advisor = null,
+        ExternalLinkService? externalLinkService = null)
     {
         _pipe = pipe;
         _account = account;
+        _language = language;
+        _globalThreatMapUrl = globalThreatMapUrl;
+        _advisor = advisor ?? new DeterministicAiAdvisorService();
+        _externalLinkService = externalLinkService ?? new ExternalLinkService();
+        DialAction = _language.Translate("DecisionMonitor");
+        DialContext = _language.Translate("SelectEvent");
+        _language.LanguageChanged += OnLanguageChanged;
+
         RefreshCommand = new AsyncRelayCommand(RefreshAsync);
         RunReplayCommand = new AsyncRelayCommand(RunReplayAsync);
         ApplyPolicyCommand = new AsyncRelayCommand(
@@ -56,35 +76,167 @@ public sealed class DashboardViewModel : ObservableObject
             () => _lastReplay is not null &&
                   _lastReplayThresholds == (AlertThreshold, BlockThreshold) &&
                   _account.HasPermission(UserPermissions.ManagePolicy));
+        RunAiAdvisorCommand = new AsyncRelayCommand(RunAiAdvisorAsync);
+        OpenThreatMapCommand = new RelayCommand(OpenThreatMap);
     }
 
+    public UserAccount Account => _account;
     public ObservableCollection<ConnectionViewModel> Events { get; } = new();
     public AsyncRelayCommand RefreshCommand { get; }
     public AsyncRelayCommand RunReplayCommand { get; }
     public AsyncRelayCommand ApplyPolicyCommand { get; }
+    public AsyncRelayCommand RunAiAdvisorCommand { get; }
+    public RelayCommand OpenThreatMapCommand { get; }
 
-    public string Integrity { get => _integrity; set => SetProperty(ref _integrity, value); }
-    public string Ruleset { get => _ruleset; set => SetProperty(ref _ruleset, value); }
-    public string DecisionRatio { get => _decisionRatio; set => SetProperty(ref _decisionRatio, value); }
-    public string ServiceStatus { get => _serviceStatus; set => SetProperty(ref _serviceStatus, value); }
-    public string DialScore { get => _dialScore; set => SetProperty(ref _dialScore, value); }
-    public string DialAction { get => _dialAction; set => SetProperty(ref _dialAction, value); }
-    public string DialContext { get => _dialContext; set => SetProperty(ref _dialContext, value); }
-    public string ReplaySummary { get => _replaySummary; set => SetProperty(ref _replaySummary, value); }
-    public string LastError { get => _lastError; set => SetProperty(ref _lastError, value); }
-    public string IpInspectorScope { get => _ipInspectorScope; set => SetProperty(ref _ipInspectorScope, value); }
-    public bool DryRun { get => _dryRun; set => SetProperty(ref _dryRun, value); }
-    public double PortWeight { get => _portWeight; set => SetProperty(ref _portWeight, value); }
-    public double FrequencyWeight { get => _frequencyWeight; set => SetProperty(ref _frequencyWeight, value); }
-    public double EwmaWeight { get => _ewmaWeight; set => SetProperty(ref _ewmaWeight, value); }
+    public string Integrity => _snapshot is null
+        ? _language.Translate("IntegrityUnknown")
+        : _language.Translate(_snapshot.Status.AuditChainHealthy ? "IntegrityHealthy" : "IntegrityFailed");
+
+    public string Ruleset => _snapshot is null
+        ? _language.Format("RulesetCurrent", AlertThreshold, BlockThreshold)
+        : _language.Format(
+            "RulesetCurrent",
+            _snapshot.Status.AlertThreshold,
+            _snapshot.Status.BlockThreshold);
+
+    public string DecisionRatio
+    {
+        get
+        {
+            if (Events.Count == 0)
+                return _language.Translate("NoDecisions");
+
+            return _language.Format(
+                "DecisionCounts",
+                Events.Count(item => item.Decision == DecisionAction.Alert),
+                Events.Count(item => item.Decision == DecisionAction.TempBlock));
+        }
+    }
+
+    public string ServiceStatus
+    {
+        get
+        {
+            if (_failedConnectionState is IpcConnectionState failure)
+            {
+                string key = failure switch
+                {
+                    IpcConnectionState.TimedOut => "StatusTimeout",
+                    IpcConnectionState.Rejected => "StatusRejected",
+                    IpcConnectionState.Unauthorized => "StatusUnauthorized",
+                    _ => "StatusOffline"
+                };
+                return _language.Translate(key);
+            }
+
+            if (_snapshot is null)
+                return _language.Translate("StatusOffline");
+
+            string statusKey = _snapshot.Status.DryRun ? "StatusDryRun" : "StatusEnforcement";
+            return _language.Format(statusKey, _snapshot.ActiveRemoteSockets);
+        }
+    }
+
+    public string DialScore { get; private set; } = "0.00";
+    public string DialAction { get; private set; } = "MONITOR";
+    public string DialContext { get; private set; } = string.Empty;
+
+    public string ReplaySummary => _replaySummaryKey switch
+    {
+        "ReplayResult" when _lastReplay is not null => _language.Format(
+            "ReplayResult",
+            _lastReplay.TotalEvents,
+            _lastReplay.ChangedCount,
+            _lastReplay.LegitEscalated,
+            _lastReplay.AttackCaught),
+        "IpcFailure" => _pipe.GetLocalizedError(_language),
+        _ => _language.Translate(_replaySummaryKey)
+    };
+
+    public string LastError => _lastErrorKey switch
+    {
+        null => string.Empty,
+        "IpcFailure" => _pipe.GetLocalizedError(_language),
+        _ => _language.Translate(_lastErrorKey)
+    };
+
+    public string AdvisorSummary
+    {
+        get
+        {
+            if (_advisorErrorKey is not null)
+            {
+                string error = _advisorErrorKey == "IpcFailure"
+                    ? _pipe.GetLocalizedError(_language)
+                    : _language.Translate(_advisorErrorKey);
+                return error;
+            }
+
+            if (_advisorReport is null)
+                return $"{_language.Translate("AdvisorNoModel")}{Environment.NewLine}" +
+                       _language.Translate("AdvisorNoRun");
+
+            return $"{_language.Translate("AdvisorNoModel")}{Environment.NewLine}" +
+                   _language.Translate("AdvisorFindingsHeader") + Environment.NewLine +
+                   string.Join(
+                       Environment.NewLine,
+                       _advisorReport.Findings.Select(finding =>
+                           $"[{_language.Translate(SeverityKey(finding.Severity))}] {finding.Message}"));
+        }
+    }
+
+    public string IpInspectorScope => _language.Translate("InspectorScope");
+    public string ActiveConnectionsText => _snapshot is null
+        ? _language.Translate("StatusOffline")
+        : _language.Format("ActiveConnections", _snapshot.ActiveRemoteSockets);
+
+    public bool DryRun
+    {
+        get => _dryRun;
+        private set => SetProperty(ref _dryRun, value);
+    }
+
+    public double PortWeight
+    {
+        get => _portWeight;
+        private set => SetProperty(ref _portWeight, value);
+    }
+
+    public double FrequencyWeight
+    {
+        get => _frequencyWeight;
+        private set => SetProperty(ref _frequencyWeight, value);
+    }
+
+    public double EwmaWeight
+    {
+        get => _ewmaWeight;
+        private set => SetProperty(ref _ewmaWeight, value);
+    }
 
     public ConnectionViewModel? SelectedEvent
     {
         get => _selectedEvent;
         set
         {
-            if (SetSelectedEvent(value))
-                RaisePropertyChanged();
+            if (!SetProperty(ref _selectedEvent, value))
+                return;
+
+            if (value is not null)
+            {
+                SelectEvent(value);
+                return;
+            }
+
+            DialScore = "0.00";
+            DialAction = "MONITOR";
+            DialContext = _language.Translate("SelectEvent");
+            PortWeight = 0;
+            FrequencyWeight = 0;
+            EwmaWeight = 0;
+            RaisePropertyChanged(nameof(DialScore));
+            RaisePropertyChanged(nameof(DialAction));
+            RaisePropertyChanged(nameof(DialContext));
         }
     }
 
@@ -93,9 +245,10 @@ public sealed class DashboardViewModel : ObservableObject
         get => _alertThreshold;
         set
         {
-            SetProperty(ref _alertThreshold, value);
-            RaisePropertyChanged(nameof(PolicySummary));
-            ApplyPolicyCommand?.RaiseCanExecuteChanged();
+            if (!SetProperty(ref _alertThreshold, value))
+                return;
+            RaisePropertyChanged(nameof(Ruleset));
+            ApplyPolicyCommand.RaiseCanExecuteChanged();
         }
     }
 
@@ -104,104 +257,104 @@ public sealed class DashboardViewModel : ObservableObject
         get => _blockThreshold;
         set
         {
-            SetProperty(ref _blockThreshold, value);
-            RaisePropertyChanged(nameof(PolicySummary));
-            ApplyPolicyCommand?.RaiseCanExecuteChanged();
+            if (!SetProperty(ref _blockThreshold, value))
+                return;
+            RaisePropertyChanged(nameof(Ruleset));
+            ApplyPolicyCommand.RaiseCanExecuteChanged();
         }
     }
-
-    public string PolicySummary => $"Alert {_alertThreshold:0.00} | Block {_blockThreshold:0.00}";
 
     public async Task RefreshAsync()
     {
         if (!_account.HasPermission(UserPermissions.ViewDashboard))
         {
-            LastError = "الحساب لا يملك صلاحية عرض لوحة القيادة.";
+            _lastErrorKey = "IpcDashboardDenied";
+            RaisePropertyChanged(nameof(LastError));
             return;
         }
 
         try
         {
-            _snapshot = await Task.Run(() =>
-                _pipe.Send<EmptyPayload, DashboardSnapshot>(
-                    IpcOperation.GetDashboard,
-                    new EmptyPayload()));
-
-            Events.Clear();
-            foreach (HistoricalEventRecord item in _snapshot.Events)
-            {
-                Events.Add(new ConnectionViewModel(
-                    item.EventId,
-                    item.TimestampUtc == default
-                        ? "غير متاح"
-                        : item.TimestampUtc.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss"),
-                    item.RemoteIp,
-                    NormalizePrefix(item.RemoteIp),
-                    "TCP/IPv4",
-                    string.IsNullOrWhiteSpace(item.ProcessName) ? "غير متاح" : item.ProcessName,
-                    Math.Clamp(item.RiskScore / 100.0, 0, 1),
-                    item.RecordedAction,
-                    item.RecordedAction.ToString(),
-                    item.Label.ToString(),
-                    item.Reason,
-                    _snapshot.Status.AuditChainHealthy ? "INTACT" : "TAMPERED"));
-            }
-
-            var status = _snapshot.Status;
-            Integrity = status.AuditChainHealthy
-                ? "سلسلة HMAC سليمة"
-                : "تم اكتشاف تلاعب في السلسلة";
-            Ruleset = $"Alert {_snapshot.Status.AlertThreshold:0.00} | Block {_snapshot.Status.BlockThreshold:0.00}";
-            AlertThreshold = status.AlertThreshold;
-            BlockThreshold = status.BlockThreshold;
-            DryRun = status.DryRun;
-            DecisionRatio = Events.Count == 0
-                ? "لا توجد قرارات مسجلة"
-                : $"{Events.Count(item => item.Decision == DecisionAction.Alert)} Alert / " +
-                  $"{Events.Count(item => item.Decision == DecisionAction.TempBlock)} Block";
-            ServiceStatus = $"{(status.DryRun ? "DRY-RUN" : "ACTIVE")} | Session 0 / LocalSystem | TCP IPv4 / 2s";
-            LastError = string.Empty;
-            if (Events.Count > 0)
-                SelectEvent(Events[0]);
+            DashboardSnapshot snapshot = await GetLatestSnapshotAsync();
+            ApplySnapshot(snapshot);
+            _lastErrorKey = null;
+            RaisePropertyChanged(nameof(LastError));
         }
-        catch (Exception)
+        catch (Exception ex) when (IsIpcFailure(ex))
         {
-            LastError = _pipe.LastError;
-            ServiceStatus = _pipe.ConnectionState switch
-            {
-                IpcConnectionState.TimedOut => "TIMEOUT | Named Pipe مهلة؛ لا إعادة إرسال تلقائية",
-                IpcConnectionState.Rejected => "REJECTED | رُفض الطلب حسب هوية أو صلاحية الخدمة",
-                IpcConnectionState.Unauthorized => "UNAUTHORIZED | فشل تحقق LocalSystem/Session 0",
-                _ => "SERVICE UNAVAILABLE | Named Pipe غير متصل"
-            };
-            if (_snapshot is null)
-            {
-                DialScore = "0.00";
-                DialAction = "OFFLINE";
-                DialContext = "لا توجد لقطة خدمة موثقة";
-            }
+            _failedConnectionState = _pipe.ConnectionState;
+            _lastErrorKey = "IpcFailure";
+            RaiseLocalizedStateChanged();
         }
     }
 
     public void SelectEvent(ConnectionViewModel eventRow)
     {
-        DialScore = eventRow.Score.ToString("0.00");
-        DialAction = eventRow.Decision.ToString().ToUpperInvariant();
-        DialContext = $"{eventRow.SourceIp} | {eventRow.Prefix} | TCP {eventRow.Protocol}";
+        DialScore = eventRow.Score.ToString("0.00", CultureInfo.InvariantCulture);
+        DialAction = eventRow.DecisionLabel.ToUpperInvariant();
+        DialContext = $"{eventRow.SourceIp} | {eventRow.Prefix} | {eventRow.Protocol}";
         double[] weights = GetWeightsForEvent(eventRow.EventId);
         PortWeight = WeightAt(weights, 0);
         FrequencyWeight = WeightAt(weights, 1);
         EwmaWeight = WeightAt(weights, 2);
+        RaisePropertyChanged(nameof(DialScore));
+        RaisePropertyChanged(nameof(DialAction));
+        RaisePropertyChanged(nameof(DialContext));
     }
 
-    private bool SetSelectedEvent(ConnectionViewModel? eventRow)
+    private async Task<DashboardSnapshot> GetLatestSnapshotAsync() =>
+        await Task.Run(() =>
+            _pipe.Send<EmptyPayload, DashboardSnapshot>(
+                IpcOperation.GetDashboard,
+                new EmptyPayload()));
+
+    private void ApplySnapshot(DashboardSnapshot snapshot)
     {
-        if (ReferenceEquals(_selectedEvent, eventRow))
-            return false;
-        _selectedEvent = eventRow;
-        if (eventRow is not null)
-            SelectEvent(eventRow);
-        return true;
+        _snapshot = snapshot;
+        _failedConnectionState = null;
+        _dryRun = snapshot.Status.DryRun;
+        _alertThreshold = snapshot.Status.AlertThreshold;
+        _blockThreshold = snapshot.Status.BlockThreshold;
+        RebuildEvents();
+        RaiseLocalizedStateChanged();
+        RaisePropertyChanged(nameof(DryRun));
+        RaisePropertyChanged(nameof(AlertThreshold));
+        RaisePropertyChanged(nameof(BlockThreshold));
+        ApplyPolicyCommand.RaiseCanExecuteChanged();
+    }
+
+    private void RebuildEvents()
+    {
+        long? selectedId = SelectedEvent?.EventId;
+        Events.Clear();
+        if (_snapshot is not null)
+        {
+            foreach (HistoricalEventRecord item in _snapshot.Events)
+            {
+                Events.Add(new ConnectionViewModel(
+                    item.EventId,
+                    item.TimestampUtc == default
+                        ? _language.Translate("TimestampUnavailable")
+                        : item.TimestampUtc.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss"),
+                    item.RemoteIp,
+                    NormalizePrefix(item.RemoteIp),
+                    _language.Translate("ProtocolTcp"),
+                    string.IsNullOrWhiteSpace(item.ProcessName)
+                        ? _language.Translate("EventUnknown")
+                        : item.ProcessName,
+                    Math.Clamp(item.RiskScore / 100.0, 0, 1),
+                    item.RecordedAction,
+                    TranslateDecision(item.RecordedAction),
+                    TranslateDecision(item.RecordedAction),
+                    TranslateTriage(item.Label),
+                    item.Reason,
+                    _language.Translate(_snapshot.Status.AuditChainHealthy ? "AuditHealthy" : "AuditFailed")));
+            }
+        }
+
+        SelectedEvent = (selectedId is null ? null : Events.FirstOrDefault(item => item.EventId == selectedId))
+            ?? Events.FirstOrDefault();
+        RaisePropertyChanged(nameof(DecisionRatio));
     }
 
     private double[] GetWeightsForEvent(long eventId) =>
@@ -215,26 +368,25 @@ public sealed class DashboardViewModel : ObservableObject
     {
         if (!_account.HasPermission(UserPermissions.ViewDashboard))
         {
-            ReplaySummary = "الحساب لا يملك صلاحية المحاكاة.";
+            SetReplayMessage("ReplayPermission");
             return;
         }
 
         try
         {
-            ReplayReport report = await Task.Run(() =>
+            _lastReplay = await Task.Run(() =>
                 _pipe.Send<ReplayPayload, ReplayReport>(
                     IpcOperation.RunReplay,
                     new ReplayPayload(AlertThreshold, BlockThreshold)));
-            _lastReplay = report;
             _lastReplayThresholds = (AlertThreshold, BlockThreshold);
-            ReplaySummary =
-                $"محاكاة {report.TotalEvents} حدثاً: تغيّر {report.ChangedCount} قراراً؛ " +
-                $"LegitEscalated={report.LegitEscalated}, AttackCaught={report.AttackCaught}.";
+            _replaySummaryKey = "ReplayResult";
             ApplyPolicyCommand.RaiseCanExecuteChanged();
+            RaisePropertyChanged(nameof(ReplaySummary));
         }
-        catch (Exception)
+        catch (Exception ex) when (IsIpcFailure(ex))
         {
-            ReplaySummary = _pipe.LastError;
+            _replaySummaryKey = "IpcFailure";
+            RaisePropertyChanged(nameof(ReplaySummary));
         }
     }
 
@@ -242,13 +394,13 @@ public sealed class DashboardViewModel : ObservableObject
     {
         if (!_account.HasPermission(UserPermissions.ManagePolicy))
         {
-            ReplaySummary = "الحساب لا يملك صلاحية اعتماد السياسة.";
+            SetReplayMessage("ApplyPermission");
             return;
         }
         if (_lastReplay is null ||
             _lastReplayThresholds != (AlertThreshold, BlockThreshold))
         {
-            ReplaySummary = "تغيّرت العتبات بعد المحاكاة؛ أعد تشغيل Replay قبل الاعتماد.";
+            SetReplayMessage("ReplayChanged");
             return;
         }
 
@@ -258,24 +410,182 @@ public sealed class DashboardViewModel : ObservableObject
                 _pipe.Send<ApplyPolicyPayload, OperationResult>(
                     IpcOperation.ApplyPolicy,
                     new ApplyPolicyPayload(AlertThreshold, BlockThreshold)));
-            ReplaySummary = result.Succeeded
-                ? "تم اعتماد السياسة في الخدمة وسجل التدقيق."
-                : "رفضت الخدمة اعتماد السياسة.";
             _lastReplay = null;
             _lastReplayThresholds = null;
+            SetReplayMessage(result.Succeeded ? "PolicyApplied" : "PolicyRejected");
             ApplyPolicyCommand.RaiseCanExecuteChanged();
             await RefreshAsync();
         }
-        catch (Exception)
+        catch (Exception ex) when (IsIpcFailure(ex))
         {
-            ReplaySummary = _pipe.LastError;
+            _replaySummaryKey = "IpcFailure";
+            RaisePropertyChanged(nameof(ReplaySummary));
         }
     }
 
-    private static string NormalizePrefix(string remoteIp)
+    private async Task RunAiAdvisorAsync()
     {
-        if (System.Net.IPAddress.TryParse(remoteIp, out var ip))
-            return AegisIP.Core.Scoring.IpNormalizer.GetPrefix(ip);
-        return "غير معروف";
+        if (!_account.HasPermission(UserPermissions.ViewDashboard))
+        {
+            _advisorErrorKey = "IpcDashboardDenied";
+            RaisePropertyChanged(nameof(AdvisorSummary));
+            return;
+        }
+        if (_advisor.RequiresExternalConsent)
+        {
+            _advisorErrorKey = "AdvisorConsentRequired";
+            RaisePropertyChanged(nameof(AdvisorSummary));
+            return;
+        }
+
+        try
+        {
+            ApplySnapshot(await GetLatestSnapshotAsync());
+            _advisorSnapshot = ToAdvisorSnapshot(_snapshot!);
+            AnalyzeAdvisorSnapshot();
+            RaisePropertyChanged(nameof(AdvisorSummary));
+        }
+        catch (ArgumentException)
+        {
+            _advisorReport = null;
+            _advisorErrorKey = "AdvisorInvalidSnapshot";
+            RaisePropertyChanged(nameof(AdvisorSummary));
+        }
+        catch (Exception ex) when (IsIpcFailure(ex))
+        {
+            _failedConnectionState = _pipe.ConnectionState;
+            _advisorErrorKey = "IpcFailure";
+            _lastErrorKey = "IpcFailure";
+            RaiseLocalizedStateChanged();
+        }
     }
+
+    private AiSystemSnapshot ToAdvisorSnapshot(DashboardSnapshot snapshot)
+    {
+        HistoricalEventRecord? latest = snapshot.Events
+            .OrderByDescending(item => item.TimestampUtc)
+            .FirstOrDefault();
+        return new AiSystemSnapshot(
+            ServiceAvailable: true,
+            ActiveTcpConnections: snapshot.ActiveRemoteSockets,
+            LatestRiskScore: latest?.RiskScore,
+            SignalWeights: latest?.SignalWeights ?? Array.Empty<double>(),
+            DryRun: snapshot.Status.DryRun,
+            AuditChainHealthy: snapshot.Status.AuditChainHealthy,
+            AlertThreshold: snapshot.Status.AlertThreshold,
+            BlockThreshold: snapshot.Status.BlockThreshold);
+    }
+
+    private void OpenThreatMap()
+    {
+        try
+        {
+            _externalLinkService.OpenHttps(_globalThreatMapUrl);
+            _lastErrorKey = null;
+        }
+        catch (ArgumentException)
+        {
+            _lastErrorKey = "ExternalLinkInvalid";
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception or IOException)
+        {
+            _lastErrorKey = "ThreatMapOpenFailure";
+        }
+
+        RaisePropertyChanged(nameof(LastError));
+    }
+
+    private void OnLanguageChanged(object? sender, EventArgs e)
+    {
+        RebuildEvents();
+        if (_advisorSnapshot is not null)
+            AnalyzeAdvisorSnapshot();
+        RaiseLocalizedStateChanged();
+    }
+
+    private void AnalyzeAdvisorSnapshot()
+    {
+        if (_advisor.RequiresExternalConsent)
+        {
+            _advisorReport = null;
+            _advisorErrorKey = "AdvisorConsentRequired";
+            return;
+        }
+
+        try
+        {
+            _advisorReport = _advisor.Analyze(_advisorSnapshot!, _language.CurrentLanguage);
+            _advisorErrorKey = null;
+        }
+        catch (ArgumentException)
+        {
+            _advisorReport = null;
+            _advisorErrorKey = "AdvisorInvalidSnapshot";
+        }
+    }
+
+    private void RaiseLocalizedStateChanged()
+    {
+        RaisePropertyChanged(nameof(Integrity));
+        RaisePropertyChanged(nameof(Ruleset));
+        RaisePropertyChanged(nameof(DecisionRatio));
+        RaisePropertyChanged(nameof(ServiceStatus));
+        RaisePropertyChanged(nameof(ReplaySummary));
+        RaisePropertyChanged(nameof(LastError));
+        RaisePropertyChanged(nameof(IpInspectorScope));
+        RaisePropertyChanged(nameof(ActiveConnectionsText));
+        RaisePropertyChanged(nameof(AdvisorSummary));
+        if (SelectedEvent is not null)
+            SelectEvent(SelectedEvent);
+        else
+        {
+            DialAction = _language.Translate("DecisionMonitor");
+            DialContext = _language.Translate("SelectEvent");
+            RaisePropertyChanged(nameof(DialAction));
+            RaisePropertyChanged(nameof(DialContext));
+        }
+        ApplyPolicyCommand.RaiseCanExecuteChanged();
+    }
+
+    private void SetReplayMessage(string key)
+    {
+        _replaySummaryKey = key;
+        RaisePropertyChanged(nameof(ReplaySummary));
+    }
+
+    private string TranslateDecision(DecisionAction action) =>
+        _language.Translate(action switch
+        {
+            DecisionAction.Alert => "DecisionAlert",
+            DecisionAction.TempBlock => "DecisionTempBlock",
+            _ => "DecisionMonitor"
+        });
+
+    private string TranslateTriage(EventLabel label) =>
+        _language.Translate(label switch
+        {
+            EventLabel.Legit => "TriageLegit",
+            EventLabel.Attack => "TriageAttack",
+            _ => "TriageUnlabeled"
+        });
+
+    private static string SeverityKey(AdvisorSeverity severity) =>
+        severity switch
+        {
+            AdvisorSeverity.Critical => "SeverityCritical",
+            AdvisorSeverity.Warning => "SeverityWarning",
+            _ => "SeverityInfo"
+        };
+
+    private string NormalizePrefix(string remoteIp) =>
+        IPAddress.TryParse(remoteIp, out IPAddress? ip)
+            ? AegisIP.Core.Scoring.IpNormalizer.GetPrefix(ip)
+            : _language.Translate("PrefixUnknown");
+
+    private static bool IsIpcFailure(Exception exception) =>
+        exception is IOException or TimeoutException or UnauthorizedAccessException or
+            InvalidOperationException or ArgumentException or ObjectDisposedException or
+            System.Text.Json.JsonException or PipeRequestException;
+
+    public void Dispose() => _language.LanguageChanged -= OnLanguageChanged;
 }

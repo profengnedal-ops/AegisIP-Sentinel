@@ -1,3 +1,6 @@
+using System.ComponentModel;
+using System.IO;
+using System.Text.Json;
 using AegisIP.App.Services;
 using AegisIP.Ipc;
 
@@ -7,19 +10,21 @@ public sealed class LoginViewModel : ObservableObject
 {
     private readonly Func<ServicePipeClient> _pipeFactory;
     private readonly Func<AuthenticatedSession, Task> _onAuthenticated;
-    private string _username = string.Empty;
+    private readonly LanguageService _language;
+    private string _username = "Admin";
     private string _password = string.Empty;
-    private string _title = "تسجيل الدخول";
-    private string _subtitle = "الدخول يتم عبر حسابات الخدمة وحرم صلاحياتها.";
-    private string _error = string.Empty;
+    private string? _errorKey;
     private bool _firstAdminRequired;
 
     public LoginViewModel(
         Func<ServicePipeClient> pipeFactory,
-        Func<AuthenticatedSession, Task> onAuthenticated)
+        Func<AuthenticatedSession, Task> onAuthenticated,
+        LanguageService language)
     {
         _pipeFactory = pipeFactory;
         _onAuthenticated = onAuthenticated;
+        _language = language;
+        _language.LanguageChanged += OnLanguageChanged;
         SubmitCommand = new AsyncRelayCommand(SubmitAsync);
         RefreshSetupStatusAsync();
     }
@@ -36,22 +41,36 @@ public sealed class LoginViewModel : ObservableObject
         set => SetProperty(ref _password, value);
     }
 
-    public string Title
+    public bool IsFirstAdminSetup
     {
-        get => _title;
-        set => SetProperty(ref _title, value);
+        get => _firstAdminRequired;
+        private set
+        {
+            if (SetProperty(ref _firstAdminRequired, value))
+            {
+                RaisePropertyChanged(nameof(Title));
+                RaisePropertyChanged(nameof(Subtitle));
+                RaisePropertyChanged(nameof(SubmitButtonText));
+            }
+        }
     }
 
-    public string Subtitle
-    {
-        get => _subtitle;
-        set => SetProperty(ref _subtitle, value);
-    }
-
+    public string Title => _language.Translate(IsFirstAdminSetup ? "BootstrapTitle" : "LoginTitle");
+    public string Subtitle => _language.Translate(IsFirstAdminSetup ? "BootstrapSubtitle" : "LoginSubtitle");
+    public string SubmitButtonText => _language.Translate(IsFirstAdminSetup ? "BootstrapButton" : "LoginButton");
+    public string PasswordRotationHint => _language.Translate("PasswordRotationHint");
     public string Error
     {
-        get => _error;
-        set => SetProperty(ref _error, value);
+        get
+        {
+            if (_errorKey is null)
+                return string.Empty;
+
+            string message = _errorKey == "IpcFailure"
+                ? _pipeFactory().GetLocalizedError(_language)
+                : _language.Translate(_errorKey);
+            return message;
+        }
     }
 
     public AsyncRelayCommand SubmitCommand { get; }
@@ -64,28 +83,24 @@ public sealed class LoginViewModel : ObservableObject
                 _pipeFactory().Send<EmptyPayload, SetupStatus>(
                     IpcOperation.GetSetupStatus,
                     new EmptyPayload()));
-            _firstAdminRequired = !status.AdminInitialized;
-            Title = _firstAdminRequired ? "إعداد المشرف الأول" : "تسجيل الدخول";
-            Subtitle = _firstAdminRequired
-                ? "أنشئ حساب المشرف الأول. يتطلب الإجراء جلسة Windows بصلاحيات مسؤول."
-                : "الدخول يتم عبر حسابات الخدمة وحرم صلاحياتها.";
-            Error = string.Empty;
+            IsFirstAdminSetup = !status.AdminInitialized;
+            if (IsFirstAdminSetup)
+                Username = "Admin";
+            ClearError();
         }
-        catch (Exception ex)
+        catch (Exception ex) when (IsIpcFailure(ex))
         {
-            var pipe = _pipeFactory();
-            Error = ex is TimeoutException
-                ? "مهلة الاتصال: لم تستجب خدمة AegisIP خلال المهلة. لا يُعاد الطلب تلقائياً."
-                : pipe.LastError;
+            SetError("IpcFailure");
         }
     }
 
     private async Task SubmitAsync()
     {
-        Error = string.Empty;
+        ClearError();
         if (string.IsNullOrWhiteSpace(Username) || Password.Length < 8)
         {
-            Error = "أدخل اسم مستخدم صالحاً وكلمة مرور لا تقل عن 8 أحرف.";
+            SetError("LoginValidation");
+            Password = string.Empty;
             return;
         }
 
@@ -108,12 +123,41 @@ public sealed class LoginViewModel : ObservableObject
             Password = string.Empty;
             await _onAuthenticated(session);
         }
-        catch (Exception ex)
+        catch (Exception ex) when (IsIpcFailure(ex))
         {
-            var pipe = _pipeFactory();
-            Error = ex is TimeoutException
-                ? "مهلة الطلب: لم تُصدر النتيجة خلال المهلة؛ تحقق من حالة المصادقة قبل إعادة المحاولة."
-                : pipe.LastError;
+            SetError("IpcFailure");
+        }
+        finally
+        {
+            Password = string.Empty;
         }
     }
+
+    private void SetError(string key)
+    {
+        _errorKey = key;
+        RaisePropertyChanged(nameof(Error));
+    }
+
+    private void ClearError()
+    {
+        _errorKey = null;
+        RaisePropertyChanged(nameof(Error));
+    }
+
+    private void OnLanguageChanged(object? sender, EventArgs e)
+    {
+        RaisePropertyChanged(nameof(Title));
+        RaisePropertyChanged(nameof(Subtitle));
+        RaisePropertyChanged(nameof(SubmitButtonText));
+        RaisePropertyChanged(nameof(PasswordRotationHint));
+        RaisePropertyChanged(nameof(Error));
+    }
+
+    private static bool IsIpcFailure(Exception exception) =>
+        exception is IOException or TimeoutException or UnauthorizedAccessException or
+            InvalidOperationException or ArgumentException or ObjectDisposedException or
+            JsonException or PipeRequestException or Win32Exception;
+
+    public void Dispose() => _language.LanguageChanged -= OnLanguageChanged;
 }

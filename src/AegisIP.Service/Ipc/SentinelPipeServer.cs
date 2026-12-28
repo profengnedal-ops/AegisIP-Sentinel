@@ -7,6 +7,7 @@ using System.Security.AccessControl;
 using System.Security.Principal;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using AegisIP.Core.Advisory;
 using AegisIP.Core.Models;
 using AegisIP.Core.Scoring;
 using AegisIP.Ipc;
@@ -208,12 +209,13 @@ public sealed class SentinelPipeServer : BackgroundService
                     throw new InvalidOperationException("An administrator account has already been initialized.");
 
                 var credentials = ReadPayload<CredentialsPayload>(request);
+                string administratorName = BootstrapAdminPolicy.ValidateUsername(credentials.Username);
                 _ledger.CreateAdminAccount(
-                    credentials.Username,
+                    administratorName,
                     credentials.Password,
                     client.WindowsSid,
                     client.ProcessId);
-                var administrator = _ledger.GetAccount(credentials.Username)
+                var administrator = _ledger.GetAccount(administratorName)
                     ?? throw new InvalidOperationException("The initial administrator account could not be loaded.");
                 setSession(new Session(administrator));
                 return JsonSerializer.SerializeToElement(new AuthenticatedSession(administrator), JsonOptions);
